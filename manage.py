@@ -3,6 +3,10 @@
 import os
 import sys
 
+#SUPERUSER
+# Username: devguru
+# Email address: developergurru@gmail.com
+# Password: 12345678
 
 def main():
     """Run administrative tasks."""

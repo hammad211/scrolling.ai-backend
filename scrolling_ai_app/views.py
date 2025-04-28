@@ -1,13 +1,20 @@
-
-import logging
+from django.shortcuts import render
 from django.http import HttpResponse
+import logging
 
-logger = logging.getLogger('scrolling_ai_app')
+logger = logging.getLogger(__name__)
 
 def home_view(request):
     logger.info("This is an info message")
-    try:
-        1 / 0 
-    except Exception as e:
-        logger.error(f"An error occurred: {e}")
-    return HttpResponse("Check the logs!")
+    
+    if request.user.is_authenticated:
+        username = request.user.username
+        email = request.user.email
+    else:
+        username = None
+        email = None
+    
+    return render(request, "home.html", {
+        "username": username,
+        "email": email
+    })
