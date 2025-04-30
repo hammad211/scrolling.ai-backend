@@ -24,9 +24,11 @@ This project provides an API for managing user subscriptions using Stripe and Dj
 ```bash
 git clone git@github.com:vdgroupllc/scrolling.ai-backend.git
 python3 -m venv venv
+source venv/bin/activate
 pip3 install -r requirements.txt
 python3 manage.py makemigrations
 python3 manage.py migrate
+python3 manage.py runserver
 ```
 ## Setup env 
 
@@ -47,7 +49,7 @@ SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET=
 ```
 ## Run seeder for plans 
 ```bash
-python manage.py load_pricing_plans
+python3 manage.py load_pricing_plans
 ```
 
 ## Run stripe webhooks listener
