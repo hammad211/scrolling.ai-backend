@@ -1,0 +1,59 @@
+from django.core.management.base import BaseCommand
+from scrolling_ai_app.models import Plan
+
+class Command(BaseCommand):
+    help = 'Load pricing plan data directly into the database'
+
+    def handle(self, *args, **kwargs):
+        # Hardcoded data from your CSV file
+        pricing_plans_data = [
+            {
+                'price_id': 'price_1RJ7gqJDGk7W7qfEx2Lzt6b7',
+                'name': 'Ultra',
+                'currency': 'usd',
+                'interval': 'month',
+                'description': 'Ultra plan',
+                'amount': 78.0,
+                'avatars': 10,
+                'campaigns': 10,
+                'videos': 10
+            },
+            {
+                'price_id': 'price_1RIrdQJDGk7W7qfEkfOmUqxr',
+                'name': 'Pro',
+                'currency': 'usd',
+                'interval': 'month',
+                'description': 'Pro plan',
+                'amount': 20.0,
+                'avatars': 10,
+                'campaigns': 10,
+                'videos': 10
+            },
+            {
+                'price_id': 'price_1RIrdPJDGk7W7qfEamXSLEeU',
+                'name': 'Basic',
+                'currency': 'usd',
+                'interval': 'month',
+                'description': 'Basic plan',
+                'amount': 10.0,
+                'avatars': 10,
+                'campaigns': 10,
+                'videos': 10
+            }
+        ]
+        
+        # Iterate over the data and create PricingPlan objects
+        for plan_data in pricing_plans_data:
+            Plan.objects.create(
+                price_id=plan_data['price_id'],
+                name=plan_data['name'],
+                currency=plan_data['currency'],
+                interval=plan_data['interval'],
+                description=plan_data['description'],
+                amount=plan_data['amount'],
+                avatars=plan_data['avatars'],
+                campaigns=plan_data['campaigns'],
+                videos=plan_data['videos']
+            )
+        
+        self.stdout.write(self.style.SUCCESS('Successfully loaded pricing plans'))

@@ -34,8 +34,8 @@ class User(models.Model):
         return self.username
     
 class Subscription(models.Model):
-    user = models.OneToOneField(User, on_delete=models.CASCADE)
-    plan = models.OneToOneField(Plan, on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    plan = models.ForeignKey(Plan, on_delete=models.CASCADE)
     stripe_customer_id = models.CharField(max_length=100)
     stripe_subscription_id = models.CharField(max_length=100, blank=True, null=True)
     stripe_price_id = models.CharField(max_length=100)

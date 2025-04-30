@@ -125,13 +125,11 @@ def stripe_webhook(request):
 
         customer_id = session.get("customer")
         subscription_id = session.get("subscription")
-        
+
         subscription = stripe.Subscription.retrieve(subscription_id)
-        print("SUBSCRIPTION: ", subscription)
 
         try:
             stripe_subscription = stripe.Subscription.retrieve(subscription_id)
-            plan_name = stripe_subscription['items']['data'][0]['plan']['nickname']
             interval = stripe_subscription['items']['data'][0]['plan']['interval']
             price_id = stripe_subscription['items']['data'][0]['plan']['id']
             amount = stripe_subscription['items']['data'][0]['price']['unit_amount'] / 100
@@ -139,28 +137,43 @@ def stripe_webhook(request):
             user = User.objects.get(stripe_customer_id=customer_id)
             plan = Plan.objects.get(price_id=price_id)
 
-            subscription_record, created = Subscription.objects.update_or_create(
+            # Check if the subscription already exists for the same user and plan
+            existing_subscription = Subscription.objects.filter(
                 user=user,
-                plan=plan,
-                defaults={
-                    "stripe_price_id": price_id,
-                    "plan_name": plan.name,
-                    "plan_amount": amount,
-                    "stripe_customer_id": customer_id,
-                    "stripe_subscription_id": subscription_id,
-                    "status": stripe_subscription['status'],
-                    "plan_interval": interval,
-                }
-            )
+                plan=plan
+            ).first()
 
-            if created:
-                print("Created new subscription record:", subscription_record)
+            if existing_subscription:
+                # Update the existing subscription if found
+                existing_subscription.stripe_subscription_id = subscription_id
+                existing_subscription.stripe_price_id = price_id
+                existing_subscription.plan_name = plan.name
+                existing_subscription.plan_amount = amount
+                existing_subscription.status = stripe_subscription['status']
+                existing_subscription.plan_interval = interval
+                existing_subscription.save()
+
+                print("Updated existing subscription record:", existing_subscription)
             else:
-                print("Updated existing subscription record:", subscription_record)
+                # Create a new subscription if no matching subscription is found
+                subscription_record = Subscription.objects.create(
+                    user=user,
+                    plan=plan,
+                    stripe_price_id=price_id,
+                    plan_name=plan.name,
+                    plan_amount=amount,
+                    stripe_customer_id=customer_id,
+                    stripe_subscription_id=subscription_id,
+                    status=stripe_subscription['status'],
+                    plan_interval=interval,
+                )
+
+                print("Created new subscription record:", subscription_record)
 
         except (User.DoesNotExist, stripe.error.StripeError, KeyError) as e:
             print(f"Error processing checkout.session.completed: {e}")
             return HttpResponse(status=400)
+
 
     return HttpResponse(status=200)
 
