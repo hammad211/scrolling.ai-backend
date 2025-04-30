@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Dashboard</title>
+</head>
+<body>
+    <h1>Your Subscriptions</h1>
+
+    {% if plans %}
+        <ul>
+            {% for plan in plans %}
+                <li>
+                    <strong>{{ plan.product_name }}</strong><br>
+                    {{ plan.amount }} {{ plan.currency|upper }} / {{ plan.interval }}<br>
+                    Status: {{ plan.status }}
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p>You have no active subscriptions.</p>
+    {% endif %}
+
+    <a href="{% url 'plans' %}">View Plans</a> |
+    <a href="{% url 'account_logout' %}">Log Out</a>
+</body>
+</html>

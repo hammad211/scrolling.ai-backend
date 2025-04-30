@@ -2,21 +2,42 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Home</title>
+    <title>Subscription Plans</title>
 </head>
 <body>
-    <h1>Welcome to the Home Page</h1>
+    <h1>Choose a Plan</h1>
 
     {% if user.is_authenticated %}
-        <p>Hi, {{ user.username }}!</p>
-        <p>Email: {{ user.email }}</p>
-
-        <!-- Sign Out Button -->
-        <a href="{% url 'account_logout' %}" class="button">Sign Out</a>
+        <p>Welcome, {{ user.username }} ({{ user.email }})</p>
     {% else %}
-        <p>You are not logged in.</p>
-        <a href="/accounts/google/login/?process=login" class="button">Sign In</a>
+        <p><a href="/accounts/google/login/?process=login">Sign in to purchase a plan</a></p>
     {% endif %}
+
+    <div>
+        <h2>Starter Plan - $19</h2>
+        <form action="{% url 'create_checkout_session' %}" method="POST">
+            {% csrf_token %}
+            <input type="hidden" name="product_id" value="prod_SDGWAxYoe8adzz">
+            <button type="submit">Buy Now</button>
+        </form>
+    </div>
+
+    <div>
+        <h2>Basic Plan - $10</h2>
+        <form action="{% url 'create_checkout_session' %}" method="POST">
+            {% csrf_token %}
+            <input type="hidden" name="product_id" value="prod_SDIDQ0DaooMqNp">
+            <button type="submit">Buy Now</button>
+        </form>
+    </div>
+
+    <div>
+        <h2>Pro Plan - $20</h2>
+        <form action="{% url 'create_checkout_session' %}" method="POST">
+            {% csrf_token %}
+            <input type="hidden" name="product_id" value="prod_SDIDnKLIGLJJTW">
+            <button type="submit">Buy Now</button>
+        </form>
+    </div>
 </body>
 </html>

@@ -1,47 +1,53 @@
-from django.shortcuts import render
-from django.http import HttpResponse
-import logging
+# users/views.py
 
-logger = logging.getLogger(__name__)
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import status
+from .models import User
+from .serializers import UserCreateSerializer
+from rest_framework_simplejwt.tokens import RefreshToken
+from django.conf import settings
+from django.http import JsonResponse
+import stripe
+import uuid
+stripe.api_key = settings.STRIPE_SECRET_KEY
 
-def home_view(request):
-    logger.info("This is an info message")
+class CreateUserView(APIView):
+    def post(self, request):
+        serializer = UserCreateSerializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.save()
+
+            # Generate JWT token
+            refresh = RefreshToken.for_user(user)
+
+            return Response({
+                'user': serializer.data,
+                'refresh': str(refresh),
+                'access': str(refresh.access_token),
+            }, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+def get_all_plans(request):
+    try:
+        # Fetch all active prices (plans)
+        prices = stripe.Price.list(limit=3)
+
+        plans = []
+        for price in prices['data']:
+            # Optionally expand related product info
+            product = stripe.Product.retrieve(price['product'])
+            plans.append({
+                "id": price.id,
+                "currency": price.currency,
+                "interval": price.recurring['interval'] if 'recurring' in price else None,
+                "amount": price.unit_amount / 100,
+                "product_name": product.name,
+                "product_description": product.description,
+            })
+
+        return JsonResponse({"plans": plans})
     
-    if request.user.is_authenticated:
-        print("------------ USER INFO ------------")
-        print("Username:", request.user.username)
-        print("Email:", request.user.email)
-        print("First name:", request.user.first_name)
-        print("Last name:", request.user.last_name)
-        print("User ID:", request.user.id)
-        print("Is Staff:", request.user.is_staff)
-        print("Is Superuser:", request.user.is_superuser)
-        print("Is Active:", request.user.is_active)
-        print("Date Joined:", request.user.date_joined)
-        print("Last Login:", request.user.last_login)
-        
-        # All user attributes
-        print("\n__dict__ of user:", request.user.__dict__)
-        
-        # Auth backend session data
-        print("\nSession data:", request.session.items())
-
-        # If using socialaccount (like Google Sign In)
-        if hasattr(request.user, 'socialaccount_set'):
-            social_accounts = request.user.socialaccount_set.all()
-            for account in social_accounts:
-                print("Provider:", account.provider)
-                print("UID:", account.uid)
-                print("Extra Data:", account.extra_data)
-
-        print("------------------------------------")
-        username = request.user.username
-        email = request.user.email
-    else:
-        username = None
-        email = None
-    
-    return render(request, "home.html", {
-        "username": username,
-        "email": email
-    })
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
