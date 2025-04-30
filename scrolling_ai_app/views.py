@@ -3,6 +3,7 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
+from django.forms.models import model_to_dict
 from .models import User, Subscription, Plan
 from .serializers import UserCreateSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -162,3 +163,33 @@ def stripe_webhook(request):
             return HttpResponse(status=400)
 
     return HttpResponse(status=200)
+
+@csrf_exempt
+def get_subscriptions_by_email(request):
+    if request.method != "POST":
+        return JsonResponse({"error": "Invalid request method"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+
+        if not email:
+            return JsonResponse({"error": "Missing email"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+
+        if not user.stripe_customer_id:
+            return JsonResponse({"error": "Stripe customer ID not found for user"}, status=400)
+        try:
+            subscription_of_user = Subscription.objects.get(stripe_customer_id=user.stripe_customer_id)
+        except Subscription.DoesNotExist:
+            return JsonResponse({"error": f"No Subscription found for user with email {user.email}"}, status=404)
+        
+        data = model_to_dict(subscription_of_user)
+        return JsonResponse({"user_plan": data}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
