@@ -12,18 +12,21 @@ class Plan(models.Model):
     interval = models.CharField(max_length=100)
     description = models.CharField(max_length=500)
     amount = models.DecimalField(max_digits=8, decimal_places=2)
+    videos = models.IntegerField()
+    campaigns = models.IntegerField()
+    avatars = models.IntegerField()
 
     def __str__(self):
         return self.name
 
 class User(models.Model):
-    username = models.CharField(max_length=150, unique=True, null=False)
+#    username = models.CharField(max_length=150, unique=True, null=False)
     first_name = models.CharField(max_length=150, blank=True)
     last_name = models.CharField(max_length=150, blank=True)
     email = models.EmailField(max_length=150, unique=True, null=False)
     token = models.TextField(blank=True, null=True)
     uuid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
-
+    stripe_customer_id = models.CharField(max_length=150, blank=True)
     is_active = models.BooleanField(default=True)
     date_joined = models.DateTimeField(default=timezone.now)
 
@@ -37,9 +40,9 @@ class Subscription(models.Model):
     stripe_subscription_id = models.CharField(max_length=100, blank=True, null=True)
     stripe_price_id = models.CharField(max_length=100)
     
-    plan_name = models.CharField(max_length=100)
-    plan_amount = models.DecimalField(max_digits=8, decimal_places=2)
-    plan_interval = models.CharField(max_length=10) 
+    plan_name = models.CharField(max_length=100, blank=True, null=True)
+    plan_amount = models.DecimalField(max_digits=8, decimal_places=2 , blank=True, null=True)
+    plan_interval = models.CharField(max_length=10, blank=True, null=True) 
     
     status = models.CharField(max_length=20, default="incomplete")
     start_date = models.DateTimeField(null=True, blank=True)
