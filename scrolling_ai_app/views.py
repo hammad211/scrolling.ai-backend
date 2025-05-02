@@ -252,39 +252,6 @@ def get_subscriptions_by_email(request):
         return JsonResponse({"error": str(e)}, status=500)
     
 @csrf_exempt
-class CancelSubscriptionView(APIView):
-    def post(self, request):
-        data = json.loads(request.body)
-        email = data.get("email")
-        
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
-            return JsonResponse({"error": "User not found"}, status=404)
-        
-        if not email:
-            return Response({"error": "User ID is required"}, status=status.HTTP_400_BAD_REQUEST)
-
-        try:
-            subscription = Subscription.objects.get(user_id=user.id)
-            if not subscription or not subscription.stripe_subscription_id:
-                return Response({"error": "No active subscription found for user."}, status=status.HTTP_404_NOT_FOUND)
-
-            canceled = stripe.Subscription.delete(subscription.stripe_subscription_id)
-
-            subscription.status = 'canceled'
-            subscription.save()
-            subscription.delete()
-
-            return Response({"message": "Subscription cancelled", "subscription": canceled})
-
-        except stripe.error.StripeError as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-        except Subscription.DoesNotExist:
-            return Response({"error": "Subscription record not found."}, status=status.HTTP_404_NOT_FOUND)
-
-@csrf_exempt
 def upgrade_subscription(request):
     try:
         data = json.loads(request.body)
@@ -322,3 +289,36 @@ def upgrade_subscription(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
+    
+@csrf_exempt
+class CancelSubscriptionView(APIView):
+    def post(self, request):
+        data = json.loads(request.body)
+        email = data.get("email")
+        
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        if not email:
+            return Response({"error": "User ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            subscription = Subscription.objects.get(user_id=user.id)
+            if not subscription or not subscription.stripe_subscription_id:
+                return Response({"error": "No active subscription found for user."}, status=status.HTTP_404_NOT_FOUND)
+
+            canceled = stripe.Subscription.delete(subscription.stripe_subscription_id)
+
+            subscription.status = 'canceled'
+            subscription.save()
+            subscription.delete()
+
+            return Response({"message": "Subscription cancelled", "subscription": canceled})
+
+        except stripe.error.StripeError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        except Subscription.DoesNotExist:
+            return Response({"error": "Subscription record not found."}, status=status.HTTP_404_NOT_FOUND)
