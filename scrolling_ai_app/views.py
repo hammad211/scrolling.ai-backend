@@ -100,6 +100,11 @@ def create_checkout_session(request):
                 "quantity": 1,
             }],
             mode="subscription",
+            subscription_data={
+                "metadata": {
+                    "user_id": str(user.stripe_customer_id)
+                }
+            },
             success_url="http://localhost:3000/dashboard",
             cancel_url="http://localhost:3000/cancel",
         )
@@ -127,7 +132,7 @@ def stripe_webhook(request):
         subscription_id = session.get("subscription")
 
         subscription = stripe.Subscription.retrieve(subscription_id)
-
+        default_payment_method = subscription.get('default_payment_method')
         try:
             stripe_subscription = stripe.Subscription.retrieve(subscription_id)
             interval = stripe_subscription['items']['data'][0]['plan']['interval']
@@ -148,14 +153,17 @@ def stripe_webhook(request):
                 existing_subscription.stripe_subscription_id = subscription_id
                 existing_subscription.stripe_price_id = price_id
                 existing_subscription.plan_name = plan.name
+                existing_subscription.avatars = plan.avatars
+                existing_subscription.videos = plan.videos
+                existing_subscription.campaigns = plan.campaigns
                 existing_subscription.plan_amount = amount
                 existing_subscription.status = stripe_subscription['status']
                 existing_subscription.plan_interval = interval
+                existing_subscription.payment_method = default_payment_method
                 existing_subscription.save()
 
                 print("Updated existing subscription record:", existing_subscription)
             else:
-                # Create a new subscription if no matching subscription is found
                 subscription_record = Subscription.objects.create(
                     user=user,
                     plan=plan,
@@ -165,7 +173,11 @@ def stripe_webhook(request):
                     stripe_customer_id=customer_id,
                     stripe_subscription_id=subscription_id,
                     status=stripe_subscription['status'],
+                    payment_method = default_payment_method,
                     plan_interval=interval,
+                    avatars = plan.avatars,
+                    videos = plan.videos,
+                    campaigns = plan.campaigns
                 )
 
                 print("Created new subscription record:", subscription_record)
@@ -173,6 +185,40 @@ def stripe_webhook(request):
         except (User.DoesNotExist, stripe.error.StripeError, KeyError) as e:
             print(f"Error processing checkout.session.completed: {e}")
             return HttpResponse(status=400)
+        
+    if event["type"] == "customer.subscription.updated":
+        session = event['data']['object']
+        print("SESSSION: ", session)
+        customer_id = session.get("customer")
+        subscription_id = session.get("id")
+        print("subsscription id: ", subscription_id)
+        stripe_subscription = stripe.Subscription.retrieve(subscription_id)
+        price_id = stripe_subscription['items']['data'][0]['plan']['id']
+
+        try:
+            try:
+                subscription = Subscription.objects.get(stripe_subscription_id=subscription_id)
+            except Subscription.DoesNotExist:
+                return JsonResponse({"error": "Subscription not found"}, status=404)
+            
+            try:
+                plan = Plan.objects.get(price_id=price_id)
+            except Plan.DoesNotExist:
+                return JsonResponse({"error": "Plan not found"}, status=404)
+            
+            subscription.stripe_price_id = plan.price_id
+            subscription.plan_name = plan.name
+            subscription.plan_amount = plan.amount
+            subscription.status = stripe_subscription['status']
+            subscription.plan_interval = plan.interval
+            subscription.avatars = plan.avatars
+            subscription.videos = plan.videos
+            subscription.campaigns = plan.campaigns
+            subscription.save()
+            print("Updated Subscription!")
+
+        except Subscription.DoesNotExist:
+            return JsonResponse({"error": "Subscription not found"}, status=404)
 
 
     return HttpResponse(status=200)
@@ -203,6 +249,78 @@ def get_subscriptions_by_email(request):
         
         data = model_to_dict(subscription_of_user)
         return JsonResponse({"user_plan": data}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+    
+@csrf_exempt
+class CancelSubscriptionView(APIView):
+    def post(self, request):
+        data = json.loads(request.body)
+        email = data.get("email")
+        
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        if not email:
+            return Response({"error": "User ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            subscription = Subscription.objects.get(user_id=user.id)
+            if not subscription or not subscription.stripe_subscription_id:
+                return Response({"error": "No active subscription found for user."}, status=status.HTTP_404_NOT_FOUND)
+
+            canceled = stripe.Subscription.delete(subscription.stripe_subscription_id)
+
+            subscription.status = 'canceled'
+            subscription.save()
+            subscription.delete()
+
+            return Response({"message": "Subscription cancelled", "subscription": canceled})
+
+        except stripe.error.StripeError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        except Subscription.DoesNotExist:
+            return Response({"error": "Subscription record not found."}, status=status.HTTP_404_NOT_FOUND)
+
+@csrf_exempt
+def upgrade_subscription(request):
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+        new_price_id = data.get("price_id")
+
+        if not email or not new_price_id:
+            return JsonResponse({"error": "Missing email or price_id"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        try:
+            subscription = Subscription.objects.get(stripe_customer_id = user.stripe_customer_id)
+        except Subscription.DoesNotExist:
+            return JsonResponse({"error": "Subscription not found"}, status=404)
+
+        subscription_id = subscription.stripe_subscription_id
+        stripe_subscription = stripe.Subscription.retrieve(subscription_id)
+
+        old_item_id = stripe_subscription["items"]["data"][0]["id"]
+
+        updated_subscription = stripe.Subscription.modify(
+            subscription_id,
+            items=[{
+                "id": old_item_id,
+                "price": new_price_id,
+            }],
+            proration_behavior='none'  # or 'create_prorations' if immediate billing
+        )
+
+        return JsonResponse({"message": "Subscription updated successfully"})
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)

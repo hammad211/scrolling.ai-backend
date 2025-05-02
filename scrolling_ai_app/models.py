@@ -43,6 +43,10 @@ class Subscription(models.Model):
     plan_name = models.CharField(max_length=100, blank=True, null=True)
     plan_amount = models.DecimalField(max_digits=8, decimal_places=2 , blank=True, null=True)
     plan_interval = models.CharField(max_length=10, blank=True, null=True) 
+    payment_method = models.CharField(max_length=100, blank=True, null=True) 
+    videos = models.IntegerField(blank=True, null=True)
+    campaigns = models.IntegerField(blank=True, null=True)
+    avatars = models.IntegerField(blank=True, null=True)
     
     status = models.CharField(max_length=20, default="incomplete")
     start_date = models.DateTimeField(null=True, blank=True)
