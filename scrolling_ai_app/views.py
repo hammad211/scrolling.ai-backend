@@ -13,6 +13,8 @@ from rest_framework.permissions import IsAuthenticated
 from django.http import JsonResponse
 from django.http import HttpResponse
 import stripe
+from datetime import datetime
+from django.utils.timezone import make_aware, now
 import json
 from django.views.decorators.csrf import csrf_exempt
 
@@ -138,6 +140,12 @@ def stripe_webhook(request):
             interval = stripe_subscription['items']['data'][0]['plan']['interval']
             price_id = stripe_subscription['items']['data'][0]['plan']['id']
             amount = stripe_subscription['items']['data'][0]['price']['unit_amount'] / 100
+            start_ts = stripe_subscription['items']['data'][0]['current_period_start']
+            end_ts = stripe_subscription['items']['data'][0]['current_period_end']
+
+            start_date = make_aware(datetime.fromtimestamp(start_ts))
+            end_date = make_aware(datetime.fromtimestamp(end_ts))
+            
             customer_id = session.get('customer')
             user = User.objects.get(stripe_customer_id=customer_id)
             plan = Plan.objects.get(price_id=price_id)
@@ -160,6 +168,8 @@ def stripe_webhook(request):
                 existing_subscription.status = stripe_subscription['status']
                 existing_subscription.plan_interval = interval
                 existing_subscription.payment_method = default_payment_method
+                existing_subscription.start_date = start_date
+                existing_subscription.end_date = end_date
                 existing_subscription.save()
 
                 print("Updated existing subscription record:", existing_subscription)
@@ -177,7 +187,9 @@ def stripe_webhook(request):
                     plan_interval=interval,
                     avatars = plan.avatars,
                     videos = plan.videos,
-                    campaigns = plan.campaigns
+                    campaigns = plan.campaigns,
+                    start_date = start_date,
+                    end_date = end_date
                 )
 
                 print("Created new subscription record:", subscription_record)
@@ -192,6 +204,9 @@ def stripe_webhook(request):
         subscription_id = session.get("id")
         stripe_subscription = stripe.Subscription.retrieve(subscription_id)
         price_id = stripe_subscription['items']['data'][0]['plan']['id']
+        end_ts = stripe_subscription['items']['data'][0]['current_period_end']
+        end_date = make_aware(datetime.fromtimestamp(end_ts))
+        start_date = now()
 
         try:
             try:
@@ -212,6 +227,8 @@ def stripe_webhook(request):
             subscription.avatars = plan.avatars
             subscription.videos = plan.videos
             subscription.campaigns = plan.campaigns
+            subscription.start_date = start_date
+            subscription.end_date = end_date
             subscription.save()
             print("Updated Subscription!")
 
