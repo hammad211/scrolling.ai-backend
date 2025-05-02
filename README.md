@@ -23,6 +23,12 @@ This project provides an API for managing user subscriptions using Stripe and Dj
 
 ```bash
 git clone git@github.com:vdgroupllc/scrolling.ai-backend.git
+sudo apt update
+sudo apt install -y software-properties-common
+sudo add-apt-repository ppa:deadsnakes/ppa
+sudo apt update
+sudo apt install -y python3.10 python3.10-venv python3.10-dev
+python3 --version
 python3 -m venv venv
 source venv/bin/activate
 pip3 install -r requirements.txt
