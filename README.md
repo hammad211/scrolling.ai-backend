@@ -9,6 +9,9 @@ This project provides an API for managing user subscriptions using Stripe and Dj
 - Create a checkout session to initiate a subscription
 - Handle Stripe webhook for subscription completion
 - Retrieve a user's subscription by email
+- Handle Stripe webhook for subscription upgrade
+- Upgrade a user's subscription
+- Cancel user's current subscription
 
 ## Tech Stack
 
@@ -52,5 +55,9 @@ SOCIAL_AUTH_GOOGLE_OAUTH2_KEY=
 SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET=
 ```
 
-## Run stripe webhooks listener
-stripe listen --forward-to localhost:8000/stripe-webhook/ 
+## Configure stripe webhooks on stripe dashboard
+add your server's webhook endpoint with permissions on stripe
+Add following events in the webhooks: 
+- checkout.session.completed
+- customer.created
+- customer.subscription.updated
