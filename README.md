@@ -26,7 +26,7 @@ git clone git@github.com:vdgroupllc/scrolling.ai-backend.git
 python3 -m venv venv
 source venv/bin/activate
 pip3 install -r requirements.txt
-python3 manage.py makemigrations
+python3 manage.py makemigrations scrolling_ai_app
 python3 manage.py migrate
 python3 manage.py runserver
 ```
