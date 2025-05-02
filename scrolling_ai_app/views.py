@@ -188,10 +188,8 @@ def stripe_webhook(request):
         
     if event["type"] == "customer.subscription.updated":
         session = event['data']['object']
-        print("SESSSION: ", session)
         customer_id = session.get("customer")
         subscription_id = session.get("id")
-        print("subsscription id: ", subscription_id)
         stripe_subscription = stripe.Subscription.retrieve(subscription_id)
         price_id = stripe_subscription['items']['data'][0]['plan']['id']
 
