@@ -4,6 +4,8 @@ from django.urls import path
 from . import views
 from .views import CreateUserView, CancelSubscriptionView
 from rest_framework_simplejwt.views import TokenObtainPairView
+from django.conf.urls.static import static
+from django.conf import settings
 
 urlpatterns = [
     path("get-all-plans/", views.get_all_plans, name="get-all-plans"),
@@ -14,4 +16,7 @@ urlpatterns = [
     path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('stripe-webhook/', views.stripe_webhook, name='stripe-webhook'),
     path('get-subscriptions-by-email/', views.get_subscriptions_by_email, name='get user plan'),
-]
+    path('api/generate-image/', views.generate_image, name='generate-image'),
+    path('api/generate-video/', views.generate_video, name='generate-video'),
+    path('api/generate-video-from-image/', views.generate_video_from_image, name='generate-video-from-image'),
+]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

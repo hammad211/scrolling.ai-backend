@@ -17,6 +17,12 @@ from datetime import datetime
 from django.utils.timezone import make_aware, now
 import json
 from django.views.decorators.csrf import csrf_exempt
+import requests
+import os
+from dotenv import load_dotenv
+load_dotenv()
+import base64
+
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 
@@ -338,3 +344,149 @@ class CancelSubscriptionView(APIView):
 
         except Subscription.DoesNotExist:
             return Response({"error": "Subscription record not found."}, status=status.HTTP_404_NOT_FOUND)
+
+@csrf_exempt
+def generate_image(request):
+    if request.method == 'POST':
+        data = json.loads(request.body)
+        prompt = data.get('prompt', 'A laptop for marketing ad')
+        style = data.get('style', 'realistic')
+        aspect_ratio = data.get('aspect_ratio', '1:1')
+        email = data.get("email")
+
+        API_TOKEN = os.getenv("API_KEY_IMAGINEART")
+        print("promp: ", prompt)
+        print("style: ", style)
+        print("aspect ratio: ", aspect_ratio)
+        print("email: ", email)
+        print("API token: ", API_TOKEN)
+        url = "https://api.vyro.ai/v2/image/generations"
+
+        files = {
+            "prompt": (None, prompt),
+            "style": (None, style),
+            "aspect_ratio": (None, aspect_ratio)
+        }
+
+        headers = {
+            "Authorization": f"Bearer {API_TOKEN}"
+        }
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        response = requests.post(url, headers=headers, files=files)
+
+        if response.status_code == 200:
+            image_path = f"media/generated/images/{user.id}/output_image.jpg"  # Save inside a media directory
+            os.makedirs(os.path.dirname(image_path), exist_ok=True)
+
+            with open(image_path, "wb") as f:
+                f.write(response.content)
+
+            return JsonResponse({
+                "message": "Image generated",
+                "image_url": request.build_absolute_uri(f"/media/generated/images/{user.id}/output_image.jpg")
+            })
+
+        return JsonResponse({
+            "error": "Failed to generate image",
+            "details": response.text
+        }, status=response.status_code)
+    return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+@csrf_exempt
+def generate_video(request):
+    if request.method == 'POST':
+        data = json.loads(request.body)
+        prompt = data.get('prompt', 'A laptop for marketing ad')
+        style = data.get('style', 'realistic')
+        email = data.get("email")
+
+        API_TOKEN = os.getenv("API_KEY_IMAGINEART")
+        print("promp: ", prompt)
+        print("style: ", style)
+        print("email: ", email)
+        print("API token: ", API_TOKEN)
+        url = "https://api.vyro.ai/v2/video/text-to-video"
+
+        files = {
+            "prompt": (None, prompt),
+            "style": (None, style),
+        }
+
+        headers = {
+            "Authorization": f"Bearer {API_TOKEN}"
+        }
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        response = requests.post(url, headers=headers, files=files)
+
+        if response.status_code == 200:
+            video_path = f"media/generated/videos/{user.id}/output_video.mp4"  # Save inside a media directory
+            os.makedirs(os.path.dirname(video_path), exist_ok=True)
+
+            with open(video_path, "wb") as f:
+                f.write(response.content)
+
+            return JsonResponse({
+                "message": "Video generated",
+                "video_url": request.build_absolute_uri(f"/media/generated/videos/{user.id}/output_video.jpg")
+            })
+
+        return JsonResponse({
+            "error": "Failed to generate video",
+            "details": response.text
+        }, status=response.status_code)
+    return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+@csrf_exempt
+def generate_video_from_image(request):
+    if request.method == 'POST':
+        prompt = request.POST.get('prompt', 'A laptop for marketing ad')
+        style = request.POST.get('style', 'realistic')
+        email = request.POST.get("email")
+        image_file = request.FILES.get("file")
+        if not image_file:
+            return JsonResponse({"error": "No image file uploaded"}, status=400)
+
+        API_TOKEN = os.getenv("API_KEY_IMAGINEART")
+
+        url = "https://api.vyro.ai/v2/video/text-to-video"
+
+        files = {
+            "prompt": (None, prompt),
+            "style": (None, style),
+            "file": (image_file.name, image_file, 'image/jpeg')
+        }
+
+        headers = {
+            "Authorization": f"Bearer {API_TOKEN}"
+        }
+
+        return JsonResponse({
+            "error": "Failed to generate video"
+        })
+
+        response = requests.post(url, headers=headers, files=files)
+
+        if response.status_code == 200:
+            video_path = "media/generated/output_video.mp4"  # Save inside a media directory
+            os.makedirs(os.path.dirname(video_path), exist_ok=True)
+
+            with open(video_path, "wb") as f:
+                f.write(response.content)
+
+            return JsonResponse({
+                "message": "Video generated",
+                "video_url": request.build_absolute_uri(f"/media/generated/output_video.jpg")
+            })
+
+        return JsonResponse({
+            "error": "Failed to generate video",
+            "details": response.text
+        }, status=response.status_code)
+    return JsonResponse({"error": "Only POST method allowed"}, status=405)

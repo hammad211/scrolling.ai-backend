@@ -54,3 +54,26 @@ class Subscription(models.Model):
 
     def __str__(self):
         return f"{self.user.email} - {self.plan_name}"
+    
+class GeneratedMedia(models.Model):
+    FILE_TYPE_CHOICES = [
+        ('image', 'Image'),
+        ('video', 'Video'),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='generated_media')
+    file = models.FileField(upload_to='generated/%Y/%m/%d/')
+    file_type = models.CharField(max_length=10, choices=FILE_TYPE_CHOICES)
+    prompt = models.TextField()
+    style = models.CharField(max_length=100, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    aspect_ratio = models.CharField(max_length=10, blank=True, null=True)
+
+    def __str__(self):
+        return f"{self.file_type} for {self.user.email} - {self.created_at.strftime('%Y-%m-%d %H:%M:%S')}"
+
+    @property
+    def file_url(self):
+        if self.file:
+            return self.file.url
+        return ""
