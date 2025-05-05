@@ -307,7 +307,6 @@ def upgrade_subscription(request):
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
     
-@csrf_exempt
 class CancelSubscriptionView(APIView):
     def post(self, request):
         data = json.loads(request.body)
