@@ -19,4 +19,6 @@ urlpatterns = [
     path('api/generate-image/', views.generate_image, name='generate-image'),
     path('api/generate-video/', views.generate_video, name='generate-video'),
     path('api/generate-video-from-image/', views.generate_video_from_image, name='generate-video-from-image'),
+    path('get-all-images/', views.get_all_images, name='get-all-images'),
+    path('get-all-videos/', views.get_all_videos, name='get-all-videos'),
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
