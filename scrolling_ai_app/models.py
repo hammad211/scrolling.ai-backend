@@ -74,6 +74,7 @@ class GeneratedMedia(models.Model):
     style = models.CharField(max_length=100, blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     aspect_ratio = models.CharField(max_length=10, blank=True, null=True)
+    status = models.CharField(max_length=100, blank=True, null=True)
 
     def __str__(self):
         return f"{self.file_type} for {self.user.email} - {self.created_at.strftime('%Y-%m-%d %H:%M:%S')}"

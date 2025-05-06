@@ -509,7 +509,8 @@ def generate_video_from_image(request):
                     aspect_ratio=ratio,
                     duration=duration,
                     model=model,
-                    task_id = id
+                    task_id = id,
+                    status="PENDING"
                 )
             return JsonResponse({"Message": f"Request initiated successfully with taskId: {id}"}, status=200)
         return JsonResponse({"Error": "Failed to generate video!"}, status=400)
@@ -536,10 +537,12 @@ def get_all_images(request):
         if latest:
             images = GeneratedMedia.objects.filter(user=user, file_type='image').order_by('-created_at')[:7]
         else:    
-            images = GeneratedMedia.objects.filter(user=user, file_type='image')
+            images = GeneratedMedia.objects.filter(user=user, file_type='image').order_by('-created_at')
 
-        image_list = [
-            request.build_absolute_uri(image.file.url)
+        image_list = [{
+            "id": image.id,
+            "url":request.build_absolute_uri(image.file.url)
+        }
         for image in images]
 
         return JsonResponse({"images": image_list}, status=200)
@@ -566,8 +569,9 @@ def get_all_videos(request):
 
         videos = GeneratedMedia.objects.filter(user=user, file_type='video')
 
-        video_list = [
-           request.build_absolute_uri(video.file.url)
+        video_list = [{
+           "id": video.id,
+           "url": request.build_absolute_uri(video.file.url)}
         for video in videos]
 
         return JsonResponse({"videos": video_list}, status=200)
