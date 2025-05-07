@@ -56,7 +56,8 @@ class Subscription(models.Model):
         return f"{self.user.email} - {self.plan_name}"
     
 def user_directory_path(instance, filename):
-    return f'generated/images/{instance.user.id}/{filename}'
+    folder = 'images' if instance.file_type == 'image' else 'videos'
+    return f"generated/{folder}/{instance.user.id}/{filename}"
 
 class GeneratedMedia(models.Model):
     FILE_TYPE_CHOICES = [
@@ -75,6 +76,7 @@ class GeneratedMedia(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     aspect_ratio = models.CharField(max_length=10, blank=True, null=True)
     status = models.CharField(max_length=100, blank=True, null=True)
+    video_url = models.TextField(blank=True, null=True)
 
     def __str__(self):
         return f"{self.file_type} for {self.user.email} - {self.created_at.strftime('%Y-%m-%d %H:%M:%S')}"
