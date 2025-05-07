@@ -1,20 +1,4 @@
-ERROR 2025-05-07 06:43:17,453 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:43:17,454 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:43:26,658 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:43:26,661 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:43:38,284 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:43:38,284 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:43:39,483 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:43:39,483 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:43:40,991 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:43:40,991 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:43:41,142 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:43:41,150 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:44:22,733 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:44:22,736 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:44:22,738 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:44:22,738 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:45:55,283 log Internal Server Error: /api/generate-image/
+ERROR 2025-05-07 11:19:30,015 log Internal Server Error: /register/
 Traceback (most recent call last):
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
     response = get_response(request)
@@ -22,85 +6,16 @@ Traceback (most recent call last):
     response = wrapped_callback(request, *callback_args, **callback_kwargs)
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
     return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 397, in generate_image
-    image_url = request.build_absolute_uri(media.file.url)
-AttributeError: '_io.BufferedReader' object has no attribute 'url'
-ERROR 2025-05-07 06:45:59,495 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:45:59,495 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:45:59,496 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:45:59,497 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:46:07,644 log Internal Server Error: /api/generate-image/
-Traceback (most recent call last):
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
-    response = get_response(request)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
-    response = wrapped_callback(request, *callback_args, **callback_kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
-    return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 397, in generate_image
-    image_url = request.build_absolute_uri(media.file.url)
-AttributeError: '_io.BufferedReader' object has no attribute 'url'
-ERROR 2025-05-07 06:46:29,445 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:46:29,445 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:46:30,653 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:46:30,660 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:46:31,589 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:46:31,595 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:46:31,596 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:46:31,598 log Internal Server Error: /get-all-images/
-ERROR 2025-05-07 06:47:30,988 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:47:30,989 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:48:25,788 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:48:25,789 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:48:36,727 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:48:36,742 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:49:09,086 log Internal Server Error: /get-video-from-id/
-Traceback (most recent call last):
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/options.py", line 683, in get_field
-    return self.fields_map[field_name]
-KeyError: 'vide'
-
-During handling of the above exception, another exception occurred:
-
-Traceback (most recent call last):
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
-    response = get_response(request)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
-    response = wrapped_callback(request, *callback_args, **callback_kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
-    return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 550, in get_video_from_id
-    GeneratedMedia.objects.filter(user_id=user.id, task_id=task_id).update(
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1233, in update
-    query.add_update_values(kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/subqueries.py", line 88, in add_update_values
-    field = self.get_meta().get_field(name)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/options.py", line 685, in get_field
-    raise FieldDoesNotExist(
-django.core.exceptions.FieldDoesNotExist: GeneratedMedia has no field named 'vide'
-ERROR 2025-05-07 06:49:19,732 log Internal Server Error: /get-video-from-id/
-Traceback (most recent call last):
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/options.py", line 683, in get_field
-    return self.fields_map[field_name]
-KeyError: 'vide'
-
-During handling of the above exception, another exception occurred:
-
-Traceback (most recent call last):
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
-    response = get_response(request)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
-    response = wrapped_callback(request, *callback_args, **callback_kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
-    return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 550, in get_video_from_id
-    GeneratedMedia.objects.filter(user_id=user.id, task_id=task_id).update(
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1233, in update
-    query.add_update_values(kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/subqueries.py", line 88, in add_update_values
-    field = self.get_meta().get_field(name)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/options.py", line 685, in get_field
-    raise FieldDoesNotExist(
-django.core.exceptions.FieldDoesNotExist: GeneratedMedia has no field named 'vide'
-ERROR 2025-05-07 06:50:14,520 log Internal Server Error: /get-all-videos/
-ERROR 2025-05-07 06:50:14,522 log Internal Server Error: /get-all-videos/
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/generic/base.py", line 104, in view
+    return self.dispatch(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/rest_framework/views.py", line 515, in dispatch
+    response = self.handle_exception(exc)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/rest_framework/views.py", line 475, in handle_exception
+    self.raise_uncaught_exception(exc)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/rest_framework/views.py", line 486, in raise_uncaught_exception
+    raise exc
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/rest_framework/views.py", line 512, in dispatch
+    response = handler(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 53, in post
+    print(user_info)
+UnboundLocalError: local variable 'user' referenced before assignment

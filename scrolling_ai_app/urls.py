@@ -23,4 +23,5 @@ urlpatterns = [
     path('get-all-videos/', views.get_all_videos, name='get-all-videos'),
     path('get-video-from-id/', views.get_video_from_id, name='get-video-from-id'),
     path('upload-files/', views.upload_files, name='upload files'),
+    path("gallery/delete/<int:media_id>/", views.delete_image_from_gallery, name="delete_image_from_gallery"),
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

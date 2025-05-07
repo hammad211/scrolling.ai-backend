@@ -680,3 +680,22 @@ def upload_files(request):
     )
 
     return JsonResponse({"message": "File uploaded successfully", "media_id": media.id}, status=201)
+
+@csrf_exempt
+def delete_image_from_gallery(request, media_id):
+    if request.method != 'DELETE':
+        return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
+
+    try:
+        media = GeneratedMedia.objects.get(id=media_id)
+    except GeneratedMedia.DoesNotExist:
+        return JsonResponse({"error": "Image not found"}, status=404)
+
+    if media.file_type not in ['image', 'video']:
+        return JsonResponse({"error": "Media is not an image or video"}, status=400)
+
+    if media.file and os.path.isfile(media.file.path):
+        os.remove(media.file.path)
+
+    media.delete()
+    return JsonResponse({"message": "Image/Video deleted successfully"}, status=200)
