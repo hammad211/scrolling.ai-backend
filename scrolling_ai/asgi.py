@@ -1,15 +1,16 @@
 # scrolling_ai_app/asgi.py
 import os
 import django
+from django.core.asgi import get_asgi_application
 from channels.routing import ProtocolTypeRouter, URLRouter
 from channels.auth import AuthMiddlewareStack
 from scrolling_ai_app.routing import websocket_urlpatterns  # Adjust 'app' if your app is named differently
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "scrolling_ai_app.settings")
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "scrolling_ai.settings")
 django.setup()
 
 application = ProtocolTypeRouter({
-    "http": django.core.asgi.get_asgi_application(),
+    "http": get_asgi_application(),
     "websocket": AuthMiddlewareStack(
         URLRouter(websocket_urlpatterns)
     ),
