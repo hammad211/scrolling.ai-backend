@@ -4,7 +4,9 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan
+from .models import User, Subscription, Plan, GeneratedMedia
+from django.core.files import File
+from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.conf import settings
@@ -17,6 +19,13 @@ from datetime import datetime
 from django.utils.timezone import make_aware, now
 import json
 from django.views.decorators.csrf import csrf_exempt
+import requests
+import os
+from dotenv import load_dotenv
+load_dotenv()
+import base64
+import mimetypes
+
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 
@@ -338,3 +347,355 @@ class CancelSubscriptionView(APIView):
 
         except Subscription.DoesNotExist:
             return Response({"error": "Subscription record not found."}, status=status.HTTP_404_NOT_FOUND)
+
+@csrf_exempt
+def generate_image(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    data = json.loads(request.body)
+    prompt = data.get('prompt', 'A laptop for marketing ad')
+    style = data.get('style', 'realistic')
+    aspect_ratio = data.get('aspect_ratio', '1:1')
+    email = data.get("email")
+
+    API_TOKEN = os.getenv("API_KEY_IMAGINEART")
+    url = "https://api.vyro.ai/v2/image/generations"
+
+    files = {
+        "prompt": (None, prompt),
+        "style": (None, style),
+        "aspect_ratio": (None, aspect_ratio)
+    }
+
+    headers = {
+        "Authorization": f"Bearer {API_TOKEN}"
+    }
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    response = requests.post(url, headers=headers, files=files)
+
+    if response.status_code == 200:
+        temp_filename = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.jpg"
+        temp_path = f"/tmp/{temp_filename}"
+        with open(temp_path, "wb") as f:
+            f.write(response.content)
+
+        with open(temp_path, "rb") as f:
+            media = GeneratedMedia.objects.create(
+                user=user,
+                file_type='image',
+                file=File(f, name=temp_filename),
+                prompt=prompt,
+                style=style,
+                aspect_ratio=aspect_ratio,
+            )
+
+        image_url = request.build_absolute_uri(media.file.url)
+        return JsonResponse({
+            "message": "Image generated and saved",
+            "image_url": image_url
+        })
+
+    return JsonResponse({
+        "error": "Failed to generate image",
+        "details": response.text
+    }, status=response.status_code)
+
+@csrf_exempt
+def generate_video(request):
+    if request.method == 'POST':
+        data = json.loads(request.body)
+        prompt = data.get('prompt', 'A laptop for marketing ad')
+        style = data.get('style', 'realistic')
+        email = data.get("email")
+
+        API_TOKEN = os.getenv("API_KEY_IMAGINEART")
+        print("promp: ", prompt)
+        print("style: ", style)
+        print("email: ", email)
+        print("API token: ", API_TOKEN)
+        url = "https://api.vyro.ai/v2/video/text-to-video"
+
+        files = {
+            "prompt": (None, prompt),
+            "style": (None, style),
+        }
+
+        headers = {
+            "Authorization": f"Bearer {API_TOKEN}"
+        }
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        response = requests.post(url, headers=headers, files=files)
+
+        if response.status_code == 200:
+            video_path = f"media/generated/videos/{user.id}/output_video.mp4"  # Save inside a media directory
+            os.makedirs(os.path.dirname(video_path), exist_ok=True)
+
+            with open(video_path, "wb") as f:
+                f.write(response.content)
+
+            return JsonResponse({
+                "message": "Video generated",
+                "video_url": request.build_absolute_uri(f"/media/generated/videos/{user.id}/output_video.jpg")
+            })
+
+        return JsonResponse({
+            "error": "Failed to generate video",
+            "details": response.text
+        }, status=response.status_code)
+    return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+@csrf_exempt
+def generate_video_from_image(request):
+    if request.method == 'POST':
+        prompt = request.POST.get('prompt', '')
+        email = request.POST.get("email")
+        ratio = request.POST.get("ratio", "1280:720")
+        model = request.POST.get("model", "gen4_turbo")
+        duration = request.POST.get("duration", "5")
+        image_file = request.FILES.get("file")
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        if not image_file:
+            return JsonResponse({"error": "No image file uploaded"}, status=400)
+
+        base64_image = base64.b64encode(image_file.read()).decode('utf-8')
+        data_uri = f"data:image/jpeg;base64,{base64_image}"
+
+        API_TOKEN = os.getenv("RUNWAYML_API_KEY")
+
+        url = "https://api.dev.runwayml.com/v1/image_to_video"
+
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {API_TOKEN}",
+            "X-Runway-Version": "2024-11-06"
+        }
+
+        payload = {
+            "promptImage": data_uri, 
+            "seed": 4294967295,
+            "model": model,
+            "promptText": prompt,
+            "duration": int(duration),
+            "ratio": ratio
+        }
+
+        response = requests.post(url, json=payload, headers=headers)
+        if response.status_code == 200:
+            data = response.json()
+            id = data['id']
+            temp_filename = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.mp4"
+            temp_path = f"/tmp/{temp_filename}"
+            with open(temp_path, "wb") as f:
+                f.write(response.content)
+
+            with open(temp_path, "rb") as f:
+                media = GeneratedMedia.objects.create(
+                    user=user,
+                    file_type='video',
+                    prompt=prompt,
+                    aspect_ratio=ratio,
+                    duration=duration,
+                    model=model,
+                    task_id = id,
+                    status="PENDING"
+                )
+            return JsonResponse({"Message": f"Request initiated successfully with taskId: {id}"}, status=200)
+        return JsonResponse({"Error": "Failed to generate video!"}, status=400)
+
+    return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+@csrf_exempt
+def get_video_from_id(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    data = json.loads(request.body)
+    email = data.get("email")
+    video_id = data.get("video_id")
+
+    if not email or not video_id:
+        return JsonResponse({"error": "Missing email or video_id"}, status=400)
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    API_TOKEN = os.getenv("RUNWAYML_API_KEY")
+    url = f"https://api.dev.runwayml.com/v1/tasks/{video_id}"
+    headers = {
+        "Authorization": f"Bearer {API_TOKEN}",
+        "X-Runway-Version": "2024-11-06"
+    }
+
+    response = requests.get(url, headers=headers)
+    if response.status_code != 200:
+        return JsonResponse({"Error": "Failed to get video status"}, status=400)
+
+    data = response.json()
+    task_id = data['id']
+
+    if data['status'] == 'SUCCEEDED':
+        video_url = data['output'][0]
+        video_response = requests.get(video_url)
+        if video_response.status_code == 200:
+            filename = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.mp4"
+            relative_path = f"generated/videos/{user.id}/{filename}"
+            absolute_path = os.path.join("media", relative_path)  # adjust if MEDIA_ROOT is different
+
+            os.makedirs(os.path.dirname(absolute_path), exist_ok=True)
+            with open(absolute_path, "wb") as f:
+                f.write(video_response.content)
+            
+            try:
+                media = GeneratedMedia.objects.get(user_id=user.id, task_id=task_id)
+            except GeneratedMedia.DoesNotExist:
+                return JsonResponse({"error": "Video not found"}, status=404)
+            
+            with open(absolute_path, "rb") as f:
+                GeneratedMedia.objects.filter(user_id=user.id, task_id=task_id).update(
+                    status='SUCCEEDED',
+                    video_url=video_url,
+                    file=File(f, name=relative_path)
+                )
+        else:
+            return JsonResponse({"error": "Failed to download video file"}, status=500)
+
+    elif data['status'] == "RUNNING":
+        GeneratedMedia.objects.filter(user_id=user.id, task_id=task_id).update(status='RUNNING')
+
+    return JsonResponse(data, status=200)
+
+@csrf_exempt
+def get_all_images(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+        latest = data.get("latest", False)
+
+        if not email:
+            return JsonResponse({"error": "Email is required"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        if latest:
+            images = GeneratedMedia.objects.filter(user=user, file_type='image').order_by('-created_at')[:7]
+        else:    
+            images = GeneratedMedia.objects.filter(user=user, file_type='image').order_by('-created_at')
+
+        image_list = [{
+            "id": image.id,
+            "url":request.build_absolute_uri(image.file.url)
+        }
+        for image in images]
+
+        return JsonResponse({"images": image_list}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+@csrf_exempt
+def get_all_videos(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+
+        if not email:
+            return JsonResponse({"error": "Email is required"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+
+        videos = GeneratedMedia.objects.filter(user=user, file_type='video')
+
+        video_list = [
+            {
+                "id": video.id,
+                "url": video.video_url
+            }
+            for video in videos
+            if video.video_url
+        ]
+
+        return JsonResponse({"videos": video_list}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+@csrf_exempt
+def upload_files(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    email = request.POST.get("email")
+    file = request.FILES.get("file")
+
+    if not email or not file:
+        return JsonResponse({"error": "Missing email or file"}, status=400)
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    mime_type, _ = mimetypes.guess_type(file.name)
+    if not mime_type or not (mime_type.startswith("image/") or mime_type.startswith("video/")):
+        return JsonResponse({"error": "Unsupported file type"}, status=400)
+
+    file_type = 'image' if mime_type.startswith("image/") else 'video'
+
+    temp_filename = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{file.name}"
+    temp_path = os.path.join("/tmp", temp_filename)
+    with open(temp_path, "wb") as f:
+        f.write(file.read())
+
+    media = GeneratedMedia.objects.create(
+        user=user,
+        file_type=file_type,
+        file=file
+    )
+
+    return JsonResponse({"message": "File uploaded successfully", "media_id": media.id}, status=201)
+
+@csrf_exempt
+def delete_image_from_gallery(request, media_id):
+    if request.method != 'DELETE':
+        return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
+
+    try:
+        media = GeneratedMedia.objects.get(id=media_id)
+    except GeneratedMedia.DoesNotExist:
+        return JsonResponse({"error": "Image not found"}, status=404)
+
+    if media.file_type not in ['image', 'video']:
+        return JsonResponse({"error": "Media is not an image or video"}, status=400)
+
+    if media.file and os.path.isfile(media.file.path):
+        os.remove(media.file.path)
+
+    media.delete()
+    return JsonResponse({"message": "Image/Video deleted successfully"}, status=200)

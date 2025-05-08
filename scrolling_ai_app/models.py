@@ -54,3 +54,35 @@ class Subscription(models.Model):
 
     def __str__(self):
         return f"{self.user.email} - {self.plan_name}"
+    
+def user_directory_path(instance, filename):
+    folder = 'images' if instance.file_type == 'image' else 'videos'
+    return f"generated/{folder}/{instance.user.id}/{filename}"
+
+class GeneratedMedia(models.Model):
+    FILE_TYPE_CHOICES = [
+        ('image', 'Image'),
+        ('video', 'Video'),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='generated_media')
+    file = models.FileField(upload_to=user_directory_path)
+    file_type = models.CharField(max_length=10, choices=FILE_TYPE_CHOICES)
+    prompt = models.TextField()
+    model = models.CharField(max_length=100, blank=True, null=True)
+    task_id = models.CharField(max_length=100, blank=True, null=True)
+    duration = models.IntegerField(blank=True, null=True)
+    style = models.CharField(max_length=100, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    aspect_ratio = models.CharField(max_length=10, blank=True, null=True)
+    status = models.CharField(max_length=100, blank=True, null=True)
+    video_url = models.TextField(blank=True, null=True)
+
+    def __str__(self):
+        return f"{self.file_type} for {self.user.email} - {self.created_at.strftime('%Y-%m-%d %H:%M:%S')}"
+
+    @property
+    def file_url(self):
+        if self.file:
+            return self.file.url
+        return ""
