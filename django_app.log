@@ -1,4 +1,4 @@
-ERROR 2025-05-08 10:18:28,617 log Internal Server Error: /get-videos-by-image/
+ERROR 2025-05-09 10:42:00,543 log Internal Server Error: /cancel-subscription/
 Traceback (most recent call last):
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
     response = get_response(request)
@@ -6,16 +6,29 @@ Traceback (most recent call last):
     response = wrapped_callback(request, *callback_args, **callback_kwargs)
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
     return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 725, in get_user_videos
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+TypeError: View.__init__() takes 1 positional argument but 2 were given
+ERROR 2025-05-09 10:56:22,677 log Internal Server Error: /get-videos-by-image/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 771, in get_user_videos
     video_list = [{
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 727, in <listcomp>
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 773, in <listcomp>
     "url": request.build_absolute_uri(video.file.url)
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 69, in url
     self._require_file()
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 44, in _require_file
     raise ValueError(
 ValueError: The 'file' attribute has no file associated with it.
-ERROR 2025-05-08 10:18:33,742 log Internal Server Error: /get-videos-by-image/
+ERROR 2025-05-09 10:56:32,435 log Internal Server Error: /get-videos-by-image/
 Traceback (most recent call last):
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
     response = get_response(request)
@@ -23,77 +36,11 @@ Traceback (most recent call last):
     response = wrapped_callback(request, *callback_args, **callback_kwargs)
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
     return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 725, in get_user_videos
-    video_list = [{
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 727, in <listcomp>
-    "url": request.build_absolute_uri(video.file.url)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 69, in url
-    self._require_file()
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 44, in _require_file
-    raise ValueError(
-ValueError: The 'file' attribute has no file associated with it.
-ERROR 2025-05-08 10:27:26,460 log Internal Server Error: /get-videos-by-image/
-Traceback (most recent call last):
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
-    response = get_response(request)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
-    response = wrapped_callback(request, *callback_args, **callback_kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
     return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 725, in get_user_videos
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 771, in get_user_videos
     video_list = [{
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 727, in <listcomp>
-    "url": request.build_absolute_uri(video.file.url)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 69, in url
-    self._require_file()
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 44, in _require_file
-    raise ValueError(
-ValueError: The 'file' attribute has no file associated with it.
-ERROR 2025-05-08 10:32:48,574 log Internal Server Error: /get-videos-by-image/
-Traceback (most recent call last):
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
-    response = get_response(request)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
-    response = wrapped_callback(request, *callback_args, **callback_kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
-    return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 725, in get_user_videos
-    video_list = [{
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 727, in <listcomp>
-    "url": request.build_absolute_uri(video.file.url)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 69, in url
-    self._require_file()
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 44, in _require_file
-    raise ValueError(
-ValueError: The 'file' attribute has no file associated with it.
-ERROR 2025-05-08 10:32:53,885 log Internal Server Error: /get-videos-by-image/
-Traceback (most recent call last):
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
-    response = get_response(request)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
-    response = wrapped_callback(request, *callback_args, **callback_kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
-    return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 725, in get_user_videos
-    video_list = [{
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 727, in <listcomp>
-    "url": request.build_absolute_uri(video.file.url)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 69, in url
-    self._require_file()
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 44, in _require_file
-    raise ValueError(
-ValueError: The 'file' attribute has no file associated with it.
-ERROR 2025-05-08 10:35:07,417 log Internal Server Error: /get-videos-by-image/
-Traceback (most recent call last):
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
-    response = get_response(request)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
-    response = wrapped_callback(request, *callback_args, **callback_kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
-    return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 725, in get_user_videos
-    video_list = [{
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 727, in <listcomp>
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 773, in <listcomp>
     "url": request.build_absolute_uri(video.file.url)
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/fields/files.py", line 69, in url
     self._require_file()

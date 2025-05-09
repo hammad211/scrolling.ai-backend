@@ -15,17 +15,21 @@ from rest_framework.permissions import IsAuthenticated
 from django.http import JsonResponse
 from django.http import HttpResponse
 import stripe
-from datetime import datetime
+from datetime import datetime, timedelta
+from django.utils.decorators import method_decorator
 from django.utils.timezone import make_aware, now
 import json
 from django.views.decorators.csrf import csrf_exempt
+from django.db.models import Count
 import requests
 import os
 from dotenv import load_dotenv
 load_dotenv()
 import base64
 import mimetypes
-
+import jwt
+from scrolling_ai_app.utils import jwt_auth_required
+from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 
@@ -40,27 +44,39 @@ class CreateUserView(APIView):
         if user:
             refresh = RefreshToken.for_user(user)
             serializer = UserCreateSerializer(user)
-
+            payload = {
+                'user_id': user.id,
+                'exp': datetime.utcnow() + timedelta(hours=1),
+                'iat': datetime.utcnow(),
+            }
+            token = jwt.encode(payload, settings.SECRET_KEY, algorithm='HS256')
             return Response({
                 'user': serializer.data,
                 'refresh': str(refresh),
-                'access': str(refresh.access_token),
+                'access': str(token),
             }, status=status.HTTP_200_OK)
 
         serializer = UserCreateSerializer(data=request.data)
         if serializer.is_valid():
             user = serializer.save()
             refresh = RefreshToken.for_user(user)
-
+            payload = {
+                'user_id': user.id,
+                'exp': datetime.utcnow() + timedelta(days=1),
+                'iat': datetime.utcnow(),
+            }
+            token = jwt.encode(payload, settings.SECRET_KEY, algorithm='HS256')
             return Response({
                 'user': serializer.data,
                 'refresh': str(refresh),
-                'access': str(refresh.access_token),
+                'access': str(token),
             }, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 # @api_view(['GET'])
 # @permission_classes([IsAuthenticated])
+@csrf_exempt
+@jwt_auth_required
 def get_all_plans(request):
     try:
         prices = stripe.Price.list(limit=3)
@@ -83,6 +99,7 @@ def get_all_plans(request):
         return JsonResponse({"error": str(e)}, status=500)
     
 @csrf_exempt
+@jwt_auth_required
 def create_checkout_session(request):
     if request.method == "POST":
         data = json.loads(request.body)
@@ -124,6 +141,7 @@ def create_checkout_session(request):
 
 
 @csrf_exempt
+@jwt_auth_required
 def stripe_webhook(request):
     payload = request.body
     sig_header = request.META.get("HTTP_STRIPE_SIGNATURE")
@@ -248,6 +266,7 @@ def stripe_webhook(request):
     return HttpResponse(status=200)
 
 @csrf_exempt
+@jwt_auth_required
 def get_subscriptions_by_email(request):
     if request.method != "POST":
         return JsonResponse({"error": "Invalid request method"}, status=405)
@@ -278,6 +297,7 @@ def get_subscriptions_by_email(request):
         return JsonResponse({"error": str(e)}, status=500)
     
 @csrf_exempt
+@jwt_auth_required
 def upgrade_subscription(request):
     try:
         data = json.loads(request.body)
@@ -315,9 +335,10 @@ def upgrade_subscription(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
+@method_decorator(jwt_auth_required, name='dispatch')
 class CancelSubscriptionView(APIView):
-    def post(self, request):
+    def post(self, request, *args, **kwargs):
         data = json.loads(request.body)
         email = data.get("email")
         
@@ -349,6 +370,7 @@ class CancelSubscriptionView(APIView):
             return Response({"error": "Subscription record not found."}, status=status.HTTP_404_NOT_FOUND)
 
 @csrf_exempt
+@jwt_auth_required
 def generate_image(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
@@ -407,6 +429,7 @@ def generate_image(request):
     }, status=response.status_code)
 
 @csrf_exempt
+@jwt_auth_required
 def generate_video(request):
     if request.method == 'POST':
         data = json.loads(request.body)
@@ -450,6 +473,7 @@ def generate_video(request):
     return JsonResponse({"error": "Only POST method allowed"}, status=405)
 
 @csrf_exempt
+@jwt_auth_required
 def generate_video_from_image(request):
     if request.method == 'POST':
         data = json.loads(request.body)
@@ -524,6 +548,7 @@ def generate_video_from_image(request):
     return JsonResponse({"error": "Only POST method allowed"}, status=405)
 
 @csrf_exempt
+@jwt_auth_required
 def get_video_from_id(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
@@ -581,6 +606,7 @@ def get_video_from_id(request):
     return JsonResponse(data, status=200)
 
 @csrf_exempt
+@jwt_auth_required
 def get_all_images(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
@@ -597,17 +623,27 @@ def get_all_images(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
+
+        images = GeneratedMedia.objects.filter(user=user, file_type='image').order_by('-created_at')
         if latest:
-            images = GeneratedMedia.objects.filter(user=user, file_type='image').order_by('-created_at')[:7]
-        else:    
-            images = GeneratedMedia.objects.filter(user=user, file_type='image').order_by('-created_at')
+            images = images[:7]
+
+        image_ids = [image.id for image in images]
+
+        video_counts = (
+            GeneratedMedia.objects
+            .filter(file_type='video', image_id__in=image_ids)
+            .values('image_id')
+            .annotate(count=Count('id'))
+        )
+        video_count_map = {entry['image_id']: entry['count'] for entry in video_counts}
 
         image_list = [{
             "id": image.id,
-            "url":request.build_absolute_uri(image.file.url),
-            "prompt": image.prompt
-        }
-        for image in images]
+            "url": request.build_absolute_uri(image.file.url),
+            "prompt": image.prompt,
+            "videos_count": video_count_map.get(image.id, 0)
+        } for image in images]
 
         return JsonResponse({"images": image_list}, status=200)
 
@@ -615,6 +651,7 @@ def get_all_images(request):
         return JsonResponse({"error": str(e)}, status=500)
 
 @csrf_exempt
+@jwt_auth_required
 def get_all_videos(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
@@ -648,6 +685,7 @@ def get_all_videos(request):
         return JsonResponse({"error": str(e)}, status=500)
 
 @csrf_exempt
+@jwt_auth_required
 def upload_files(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
@@ -683,6 +721,7 @@ def upload_files(request):
     return JsonResponse({"message": "File uploaded successfully", "media_id": media.id}, status=201)
 
 @csrf_exempt
+@jwt_auth_required
 def delete_image_from_gallery(request, media_id):
     if request.method != 'DELETE':
         return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
@@ -708,6 +747,7 @@ def delete_image_from_gallery(request, media_id):
     return JsonResponse({"message": "Image/Video deleted successfully"}, status=200)
 
 @csrf_exempt
+@jwt_auth_required
 def get_user_videos(request):
     data = json.loads(request.body)
     email = data.get("email")
