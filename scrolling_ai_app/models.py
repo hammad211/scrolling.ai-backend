@@ -77,6 +77,7 @@ class GeneratedMedia(models.Model):
     aspect_ratio = models.CharField(max_length=10, blank=True, null=True)
     status = models.CharField(max_length=100, blank=True, null=True)
     video_url = models.TextField(blank=True, null=True)
+    image = models.ForeignKey('GeneratedMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='image_references')
 
     def __str__(self):
         return f"{self.file_type} for {self.user.email} - {self.created_at.strftime('%Y-%m-%d %H:%M:%S')}"
@@ -86,3 +87,12 @@ class GeneratedMedia(models.Model):
         if self.file:
             return self.file.url
         return ""
+    
+# class UserMediaMapping(models.Model):
+#     user =  models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_references')
+#     image = models.ForeignKey('GeneratedMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='image_references')
+#     video = models.ForeignKey('GeneratedMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='video_references')
+#     created_at = models.DateTimeField(auto_now_add=True)
+
+#     def __str__(self):
+#         return f"User: {self.user.email} | Image ID: {self.image_id} | Video ID: {self.video_id}"
