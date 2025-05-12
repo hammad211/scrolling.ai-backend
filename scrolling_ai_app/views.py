@@ -30,8 +30,16 @@ import mimetypes
 import jwt
 from scrolling_ai_app.utils import jwt_auth_required
 from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
+from minio import Minio
+from minio.error import S3Error
+from tempfile import NamedTemporaryFile
+from io import BytesIO
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
+ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
+ACCESS_KEY_HETZNER = os.getenv('ACCESS_KEY_HETZNER')
+SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
+BUCKET_HETZNER = os.getenv('BUCKET_HETZNER')
 
 class CreateUserView(APIView):
     def post(self, request):
@@ -402,25 +410,43 @@ def generate_image(request):
     response = requests.post(url, headers=headers, files=files)
 
     if response.status_code == 200:
-        temp_filename = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.jpg"
-        temp_path = f"/tmp/{temp_filename}"
-        with open(temp_path, "wb") as f:
-            f.write(response.content)
+        image_bytes = response.content
+        file_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.jpg"
+        object_path = f"images/{user.id}/{file_name}"
 
-        with open(temp_path, "rb") as f:
-            media = GeneratedMedia.objects.create(
-                user=user,
-                file_type='image',
-                file=File(f, name=temp_filename),
-                prompt=prompt,
-                style=style,
-                aspect_ratio=aspect_ratio,
-            )
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
 
-        image_url = request.build_absolute_uri(media.file.url)
+        found = minio_client.bucket_exists(BUCKET_HETZNER)
+        if not found:
+            minio_client.make_bucket(BUCKET_HETZNER)
+
+        minio_client.put_object(
+            BUCKET_HETZNER,
+            object_path,
+            data=BytesIO(image_bytes),
+            length=len(image_bytes),
+            content_type='image/jpeg'
+        )
+
+        media = GeneratedMedia.objects.create(
+            user=user,
+            file_type='image',
+            file=object_path,
+            prompt=prompt,
+            style=style,
+            aspect_ratio=aspect_ratio,
+        )
+
+        presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, object_path)
+
         return JsonResponse({
-            "message": "Image generated and saved",
-            "image_url": image_url
+            "message": "Image generated and uploaded",
+            "image_url": presigned_url
         })
 
     return JsonResponse({
@@ -482,25 +508,50 @@ def generate_video_from_image(request):
         ratio = data.get("ratio", "1280:720")
         model = data.get("model", "gen4_turbo")
         duration = data.get("duration", "5")
-        image_url = data.get("imageUrl", "")
-        image_id = data.get('selected_image_id', "")
+        image_id = data.get('selected_image_id', 11)
 
         try:
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
         
-        if not image_url:
+        if not image_id:
             return JsonResponse({"error": "No image file uploaded"}, status=400)
+        
+        try:
+            media = GeneratedMedia.objects.get(id=image_id)
+        except GeneratedMedia.DoesNotExist:
+            return JsonResponse({"error": "Media not found"}, status=404)
 
-        response = requests.get(image_url)
+        file_path = media.file
+        client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+            
+        try:
+            if not client.bucket_exists(BUCKET_HETZNER):
+                print(f"Bucket '{BUCKET_HETZNER}' does not exist.")
+                exit()
+        except S3Error as e:
+            print(f"Error checking bucket existence: {e}")
+            exit()
+
+        try:
+            expires_in = timedelta(days=1)
+            url = client.presigned_get_object(BUCKET_HETZNER, file_path, expires=expires_in)
+            print(f"Presigned URL: {url}")
+        except S3Error as e:
+            print(f"Error generating presigned URL: {e}")
+
+        response = requests.get(url)
         if response.status_code == 200:
             base64_image = base64.b64encode(response.content).decode('utf-8')
             data_uri = f"data:image/jpeg;base64,{base64_image}"
         else:
             print(f"Failed to fetch image. Status code: {response.status_code}")
-        # base64_image = base64.b64encode(image_file.read()).decode('utf-8')
-        # data_uri = f"data:image/jpeg;base64,{base64_image}"
 
         API_TOKEN = os.getenv("RUNWAYML_API_KEY")
 
@@ -583,20 +634,40 @@ def get_video_from_id(request):
         video_url = data['output'][0]
         video_response = requests.get(video_url)
         if video_response.status_code == 200:
-            filename = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.mp4"
-            relative_path = f"generated/videos/{user.id}/{filename}"
-            absolute_path = os.path.join("media", relative_path)  # adjust if MEDIA_ROOT is different
+            client = Minio(
+                ENDPOINT_HETZNER,
+                access_key=ACCESS_KEY_HETZNER,
+                secret_key=SECRET_KEY_HETZNER,
+                secure=True
+            )
 
-            os.makedirs(os.path.dirname(absolute_path), exist_ok=True)
-            with open(absolute_path, "wb") as f:
-                f.write(video_response.content)
-            
-            with open(absolute_path, "rb") as f:
-                GeneratedMedia.objects.filter(user_id=user.id, task_id=task_id).update(
-                    status='SUCCEEDED',
-                    video_url=video_url,
-                    file=File(f, name=relative_path)
+            filename = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.mp4"
+            object_name = f"videos/{user.id}/{filename}"
+            video_bytes = BytesIO(video_response.content)
+
+            try:
+                if not client.bucket_exists(BUCKET_HETZNER):
+                    return JsonResponse({"error": f"Bucket '{BUCKET_HETZNER}' does not exist."}, status=500)
+            except S3Error as e:
+                return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
+
+            try:
+                client.put_object(
+                    BUCKET_HETZNER,
+                    object_name,
+                    video_bytes,
+                    length=len(video_response.content),
+                    content_type="video/mp4"
                 )
+            except S3Error as e:
+                return JsonResponse({"error": f"Error uploading to MinIO: {str(e)}"}, status=500)
+
+            GeneratedMedia.objects.filter(user_id=user.id, task_id=task_id).update(
+                status='SUCCEEDED',
+                video_url=video_url,
+                file=object_name
+            )
+
         else:
             return JsonResponse({"error": "Failed to download video file"}, status=500)
 
@@ -624,9 +695,20 @@ def get_all_images(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
 
-        images = GeneratedMedia.objects.filter(user=user, file_type='image').order_by('-created_at')
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+
+        objects = list(minio_client.list_objects(BUCKET_HETZNER, prefix=f"images/{user.id}/", recursive=True))
         if latest:
-            images = images[:7]
+            objects = sorted(objects, key=lambda o: o.last_modified, reverse=True)[:7]
+
+        object_paths = [obj.object_name for obj in objects]
+
+        images = GeneratedMedia.objects.filter(file_type='image', file__in=object_paths, user=user)
 
         image_ids = [image.id for image in images]
 
@@ -636,20 +718,26 @@ def get_all_images(request):
             .values('image_id')
             .annotate(count=Count('id'))
         )
-        video_count_map = {entry['image_id']: entry['count'] for entry in video_counts}
 
-        image_list = [{
-            "id": image.id,
-            "url": request.build_absolute_uri(image.file.url),
-            "prompt": image.prompt,
-            "videos_count": video_count_map.get(image.id, 0)
-        } for image in images]
+        video_map = {}
+        for entry in video_counts:
+            video_map[entry['image_id']] = entry['count']
+
+        image_list = []
+        for image in images:
+            presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, image.file)
+
+            image_list.append({
+                "id": image.id,
+                "url": presigned_url,
+                "prompt": image.prompt,
+                "videos_count": video_map.get(image.id, 0)
+            })
 
         return JsonResponse({"images": image_list}, status=200)
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-
 @csrf_exempt
 @jwt_auth_required
 def get_all_videos(request):
@@ -669,15 +757,22 @@ def get_all_videos(request):
             return JsonResponse({"error": "User not found"}, status=404)
 
         videos = GeneratedMedia.objects.filter(user=user, file_type='video')
-
-        video_list = [
-            {
-                "id": video.id,
-                "url": video.video_url
-            }
-            for video in videos
-            if video.video_url
-        ]
+        video_list = []
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+        for video in videos:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, video.file)
+                video_list.append({
+                    "id": video.id,
+                    "url": presigned_url
+                })
+            except Exception as e:
+                continue
 
         return JsonResponse({"videos": video_list}, status=200)
 
@@ -707,18 +802,45 @@ def upload_files(request):
 
     file_type = 'image' if mime_type.startswith("image/") else 'video'
 
-    temp_filename = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{file.name}"
-    temp_path = os.path.join("/tmp", temp_filename)
-    with open(temp_path, "wb") as f:
-        f.write(file.read())
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+
+    timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{file.name}"
+    object_name = f"{file_type}s/{user.id}/{timestamped_name}"
+
+    with NamedTemporaryFile(delete=False) as temp_file:
+        for chunk in file.chunks():
+            temp_file.write(chunk)
+        temp_file_path = temp_file.name
+
+    try:
+        if not client.bucket_exists(BUCKET_HETZNER):
+            return JsonResponse({"error": f"Bucket '{BUCKET_HETZNER}' does not exist."}, status=500)
+    except S3Error as e:
+        return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
+
+    try:
+        client.fput_object(BUCKET_HETZNER, object_name, temp_file_path)
+    except S3Error as e:
+        os.remove(temp_file_path)
+        return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
+
+    os.remove(temp_file_path)
 
     media = GeneratedMedia.objects.create(
         user=user,
         file_type=file_type,
-        file=file
+        file=object_name
     )
 
-    return JsonResponse({"message": "File uploaded successfully", "media_id": media.id}, status=201)
+    return JsonResponse({
+        "message": "File uploaded successfully",
+        "media_id": media.id
+    }, status=201)
 
 @csrf_exempt
 @jwt_auth_required
@@ -726,22 +848,32 @@ def delete_image_from_gallery(request, media_id):
     if request.method != 'DELETE':
         return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
 
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+    
     try:
         related_media = GeneratedMedia.objects.filter(image_id=media_id)
 
         for media in related_media:
-            if media.file and os.path.isfile(media.file.path):
-                os.remove(media.file.path)
+            try:
+                client.remove_object(BUCKET_HETZNER, media.file)
+            except S3Error as e:
+                return JsonResponse({"error": f"Error deleting file: {str(e)}"}, status=500)
             media.delete()
         media = GeneratedMedia.objects.get(id=media_id)
+        try:
+            client.remove_object(BUCKET_HETZNER, media.file)
+        except S3Error as e:
+            return JsonResponse({"error": f"Error deleting file: {str(e)}"}, status=500)
     except GeneratedMedia.DoesNotExist:
         return JsonResponse({"error": "Image not found"}, status=404)
 
     if media.file_type not in ['image', 'video']:
         return JsonResponse({"error": "Media is not an image or video"}, status=400)
-
-    if media.file and os.path.isfile(media.file.path):
-        os.remove(media.file.path)
 
     media.delete()
     return JsonResponse({"message": "Image/Video deleted successfully"}, status=200)
@@ -767,10 +899,10 @@ def get_user_videos(request):
         file_type='video',
         image_id=image_id
     ).order_by('-created_at')
-
+        
     video_list = [{
         "id": video.id,
-        "url": request.build_absolute_uri(video.file.url)
+        "url": video.video_url
     } for video in videos]
 
     return JsonResponse({"videos": video_list}, status=200)
