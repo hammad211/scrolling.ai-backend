@@ -66,7 +66,7 @@ class GeneratedMedia(models.Model):
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='generated_media')
-    file = models.FileField(upload_to=user_directory_path)
+    file = models.TextField()
     file_type = models.CharField(max_length=10, choices=FILE_TYPE_CHOICES)
     prompt = models.TextField()
     model = models.CharField(max_length=100, blank=True, null=True)
