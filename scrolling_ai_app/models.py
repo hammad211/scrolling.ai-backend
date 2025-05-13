@@ -87,7 +87,16 @@ class GeneratedMedia(models.Model):
         if self.file:
             return self.file.url
         return ""
-    
+
+class DemoVideos(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='demo_videos')
+    file = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+class Avatars(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='avatars', null=True, blank=True)
+    file = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
 # class UserMediaMapping(models.Model):
 #     user =  models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_references')
 #     image = models.ForeignKey('GeneratedMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='image_references')

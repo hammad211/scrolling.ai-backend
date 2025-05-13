@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia
+from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos
 from django.core.files import File
 from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
@@ -81,8 +81,6 @@ class CreateUserView(APIView):
             }, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-# @api_view(['GET'])
-# @permission_classes([IsAuthenticated])
 @csrf_exempt
 @jwt_auth_required
 def get_all_plans(request):
@@ -756,7 +754,7 @@ def get_all_videos(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
 
-        videos = GeneratedMedia.objects.filter(user=user, file_type='video')
+        videos = GeneratedMedia.objects.filter(user=user, file_type='video').order_by('-created_at')
         video_list = []
         minio_client = Minio(
             ENDPOINT_HETZNER,
@@ -884,7 +882,6 @@ def get_user_videos(request):
     data = json.loads(request.body)
     email = data.get("email")
     image_id = data.get('selected_image_id')
-    print(image_id)
 
     try:
         user = User.objects.get(email=email)
@@ -906,3 +903,237 @@ def get_user_videos(request):
     } for video in videos]
 
     return JsonResponse({"videos": video_list}, status=200)
+
+@csrf_exempt
+@jwt_auth_required
+def get_all_avatars(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        avatars = Avatars.objects.filter(user_id = None)
+        avatar_list = []
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+        for avatar in avatars:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
+                avatar_list.append({
+                    "id": avatar.id,
+                    "url": presigned_url
+                })
+            except Exception as e:
+                continue
+
+        return JsonResponse({"avatars": avatar_list}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+    
+@csrf_exempt
+@jwt_auth_required
+def get_all_avatars_by_id(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+
+        if not email:
+            return JsonResponse({"error": "Email is required"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+
+        avatars = Avatars.objects.filter(user=user)
+        avatar_list = []
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+        for avatar in avatars:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
+                avatar_list.append({
+                    "id": avatar.id,
+                    "url": presigned_url
+                })
+            except Exception as e:
+                continue
+
+        return JsonResponse({"avatars": avatar_list}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+    
+@csrf_exempt
+@jwt_auth_required
+def upload_avatars(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    email = request.POST.get("email", None)
+    file = request.FILES.get("file")
+
+    if email:
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+    else:
+        user = None
+
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+
+    timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{file.name}"
+    if email is None:
+        object_name = f"avatars/default/{timestamped_name}"
+    else:
+        object_name = f"avatars/{user.id}/{timestamped_name}"
+
+    with NamedTemporaryFile(delete=False) as temp_file:
+        for chunk in file.chunks():
+            temp_file.write(chunk)
+        temp_file_path = temp_file.name
+
+    try:
+        if not client.bucket_exists(BUCKET_HETZNER):
+            return JsonResponse({"error": f"Bucket '{BUCKET_HETZNER}' does not exist."}, status=500)
+    except S3Error as e:
+        return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
+
+    try:
+        client.fput_object(BUCKET_HETZNER, object_name, temp_file_path)
+    except S3Error as e:
+        os.remove(temp_file_path)
+        return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
+
+    os.remove(temp_file_path)
+
+    Avatars.objects.create(
+        user=user,
+        file=object_name
+    )
+
+    return JsonResponse({
+        "message": "Avatar uploaded successfully"
+    }, status=201)
+
+
+@csrf_exempt
+@jwt_auth_required
+def get_all_demos_by_id(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+        latest = data.get("latest")
+
+        if not email:
+            return JsonResponse({"error": "Email is required"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        if latest is True:
+            demos = DemoVideos.objects.filter(user=user).order_by('-created_at')[:6]
+        else:
+            demos = DemoVideos.objects.filter(user=user).order_by('-created_at')
+        demos_list = []
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+        for demo in demos:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, demo.file)
+                demos_list.append({
+                    "id": demo.id,
+                    "url": presigned_url
+                })
+            except Exception as e:
+                continue
+
+        return JsonResponse({"demos": demos_list}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+    
+@csrf_exempt
+@jwt_auth_required
+def upload_demos(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    email = request.POST.get("email", None)
+    file = request.FILES.get("file")
+
+    mime_type, _ = mimetypes.guess_type(file.name)
+    if not mime_type or not mime_type.startswith('video'):
+        return JsonResponse({"error": "Only video files are allowed"}, status=400)
+    
+    if email:
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+    else:
+        return JsonResponse({"error": "Email not found"}, status=404)
+
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+
+    timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{file.name}"
+    object_name = f"demos/{user.id}/{timestamped_name}"
+
+    with NamedTemporaryFile(delete=False) as temp_file:
+        for chunk in file.chunks():
+            temp_file.write(chunk)
+        temp_file_path = temp_file.name
+
+    try:
+        if not client.bucket_exists(BUCKET_HETZNER):
+            return JsonResponse({"error": f"Bucket '{BUCKET_HETZNER}' does not exist."}, status=500)
+    except S3Error as e:
+        return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
+
+    try:
+        client.fput_object(BUCKET_HETZNER, object_name, temp_file_path)
+    except S3Error as e:
+        os.remove(temp_file_path)
+        return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
+
+    os.remove(temp_file_path)
+
+    DemoVideos.objects.create(
+        user=user,
+        file=object_name
+    )
+
+    return JsonResponse({
+        "message": "Demo Video uploaded successfully"
+    }, status=201)
