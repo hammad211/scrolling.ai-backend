@@ -34,6 +34,8 @@ from minio import Minio
 from minio.error import S3Error
 from tempfile import NamedTemporaryFile
 from io import BytesIO
+from .helpers.create_video import add_multiline_text_to_video, download_video, encode_video, create_concat_file, concatenate_videos, remove_folders_and_files
+import shutil
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
@@ -1136,4 +1138,104 @@ def upload_demos(request):
 
     return JsonResponse({
         "message": "Demo Video uploaded successfully"
+    }, status=201)
+
+@csrf_exempt
+@jwt_auth_required
+def create_ad_video(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    data = json.loads(request.body)
+    email = data.get("email")
+    found_demo = True
+    if email:
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+    else:
+        return JsonResponse({"error": "Email not found"}, status=404)
+    
+    hook = data.get("hook")
+    avatar_url = data.get("avatar_url", None)
+    demo_url = data.get("demo_url", None)
+    if demo_url == "":
+        found_demo = False
+    print("hook: ", hook)
+    print("email: ", email)
+    print("demo url: ", demo_url)
+    print("avatar url: ", avatar_url)
+    
+    if not avatar_url and not demo_url:
+        return JsonResponse({"error": "Provide atleast demo video or avatar video"}, status=400)
+
+    base_dir = "tmp_videos"
+    user_dir = os.path.join(base_dir, str(user.id))
+
+    os.makedirs(user_dir, exist_ok=True)
+
+    avatar_video_raw = os.path.join(user_dir, "avatar_raw.mp4")
+    avatar_video_with_text = os.path.join(user_dir, "avatar_with_text.mp4")
+    demo_video = os.path.join(user_dir, "demo.mp4")
+    encoded_avatar = os.path.join(user_dir, "encoded_avatar.mp4")
+    encoded_demo = os.path.join(user_dir, "encoded_demo.mp4")
+    concat_list_file = os.path.join(user_dir, "concat_list.txt")
+    final_video = os.path.join(user_dir, "final_output.mp4")
+
+    download_video(avatar_url, avatar_video_raw)
+    
+    if hook and avatar_url:
+        add_multiline_text_to_video(avatar_video_raw, avatar_video_with_text, hook, font_scale=1)
+    else: 
+        if os.path.exists(user_dir):
+            shutil.rmtree(user_dir)
+        return JsonResponse({"error": "Provide atleast avatar video and hook!"}, status=400)
+
+    if demo_url != "":      
+        download_video(demo_url, demo_video)  
+        encode_video(avatar_video_with_text, encoded_avatar)
+        encode_video(demo_video, encoded_demo)
+        create_concat_file([encoded_avatar, encoded_demo], concat_list_file)
+        concatenate_videos(concat_list_file, final_video)
+        
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+    if found_demo:
+        timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_final_output.mp4"
+    else:
+        timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_avatar_with_text.mp4"
+    object_name = f"videos/{user.id}/{timestamped_name}"
+
+    try:
+        if not client.bucket_exists(BUCKET_HETZNER):
+            return JsonResponse({"error": f"Bucket '{BUCKET_HETZNER}' does not exist."}, status=500)
+    except S3Error as e:
+        return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
+
+    try:
+        client.fput_object(
+            bucket_name=BUCKET_HETZNER,
+            object_name=object_name,
+            file_path=final_video if found_demo else avatar_video_with_text,
+            content_type="video/mp4"
+        )
+    except S3Error as e:
+        return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
+
+    media = GeneratedMedia.objects.create(
+        user=user,
+        file_type="video",
+        file=object_name
+    )
+    video_url = f"{ENDPOINT_HETZNER}/{BUCKET_HETZNER}/{object_name}"
+    user_folder = f"tmp_videos/{user.id}"
+    remove_folders_and_files(user_folder)
+    remove_folders_and_files("tmp_videos")
+    presigned_url = client.presigned_get_object(BUCKET_HETZNER, media.file)
+    return JsonResponse({
+        "video_url": presigned_url
     }, status=201)
