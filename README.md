@@ -12,6 +12,23 @@ This project provides an API for managing user subscriptions using Stripe and Dj
 - Handle Stripe webhook for subscription upgrade
 - Upgrade a user's subscription
 - Cancel user's current subscription
+- Generate Image
+- Generate Video with text
+- Fetch video from id
+- Fetch all images
+- Fetch all videos
+- Fetch all demo videos
+- Upload files
+- Delete images
+- Fetch all user videos
+- Fetch all avatars
+- Fetch all avatars by id
+- Upload avatars
+- Fetch all demo videos by id
+- Upload demo videos
+- Create ad video
+- Check ad video generation status
+
 
 ## Tech Stack
 
@@ -36,6 +53,7 @@ python3 manage.py makemigrations scrolling_ai_app
 python3 manage.py migrate
 python3 manage.py load_pricing_plans
 python3 manage.py runserver
+celery -A scrolling_ai worker -l info
 ```
 ## Setup env 
 
@@ -53,6 +71,13 @@ STRIPE_WEBHOOK_SECRET=
 
 SOCIAL_AUTH_GOOGLE_OAUTH2_KEY=
 SOCIAL_AUTH_GOOGLE_OAUTH2_SECRET=
+
+API_KEY_IMAGINEART=
+RUNWAYML_API_KEY= 
+ENDPOINT_HETZNER= 
+ACCESS_KEY_HETZNER=
+SECRET_KEY_HETZNER=
+BUCKET_HETZNER=
 ```
 
 ## Configure stripe webhooks on stripe dashboard

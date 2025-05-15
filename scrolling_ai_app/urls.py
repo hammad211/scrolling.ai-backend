@@ -29,4 +29,5 @@ urlpatterns = [
     path('get-all-demos-by-id/', views.get_all_demos_by_id, name='get-all-demos-by-id'),
     path('upload-demos/', views.upload_demos, name='upload-demos'),
     path('create-video/', views.create_ad_video, name='create-video'),
+    path('check-ad-video-status/<str:task_id>/', views.check_video_status, name='check-ad-video-status'),
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
