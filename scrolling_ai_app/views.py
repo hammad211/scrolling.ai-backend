@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos
+from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks
 from django.core.files import File
 from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
@@ -1285,100 +1285,208 @@ def create_ad_video(request):
         "task_id": task.id
     }, status=202)
 
-# @csrf_exempt
-# @jwt_auth_required
-# def create_ad_video(request):
-#     if request.method != 'POST':
-#         return JsonResponse({"error": "Only POST method allowed"}, status=405)
-#     data = json.loads(request.body)
-#     email = data.get("email")
-#     found_demo = True
-#     if email:
-#         try:
-#             user = User.objects.get(email=email)
-#         except User.DoesNotExist:
-#             return JsonResponse({"error": "User not found"}, status=404)
-#     else:
-#         return JsonResponse({"error": "Email not found"}, status=404)
+@csrf_exempt
+@jwt_auth_required
+def create_new_product(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    data = json.loads(request.body)
+    email = data.get('email')
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    name = data.get('name')
+    description = data.get('description')
+    if name and description:
+        product = Products.objects.filter(name=name)
+        if product.exists():
+            return JsonResponse({"error": "Product with this name already exists!"}, status=400)
+        product = Products.objects.create(user=user, name=name, description=description, created_at=datetime.now())
+        return JsonResponse({"id": product.id, "name": product.name, "description": product.description}, status=201)
+    else:
+        return JsonResponse({"error": "Name or description not provided for product"}, status=400)
+
+@csrf_exempt
+@jwt_auth_required
+def get_all_user_products(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    data = json.loads(request.body)
+    email = data.get('email')
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
     
-#     hook = data.get("hook")
-#     avatar_url = data.get("avatar_url", None)
-#     demo_url = data.get("demo_url", None)
-#     if demo_url == "":
-#         found_demo = False
+    products = Products.objects.filter(user=user)
+    product_list = [{"id": p.id, "name": p.name, "description": p.description} for p in products]
+    return JsonResponse({"products": product_list}, status=200)
+
+
+@csrf_exempt
+@jwt_auth_required
+def delete_product(request, product_id):
+    if request.method != 'DELETE':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    data = json.loads(request.body)
+    email = data.get('email')
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    try:
+        product = Products.objects.get(id=product_id, user=user)
+        product.delete()
+        return JsonResponse({"message": "Product deleted successfully"}, status=200)
+    except Products.DoesNotExist:
+        return JsonResponse({"error": "Product not found"}, status=404)
+
+
+@csrf_exempt
+@jwt_auth_required
+def create_product_hooks(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    data = json.loads(request.body)
+    email = data.get('email')
+    product_id = data.get('product_id')
+    text = data.get('text')
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
     
-#     if not avatar_url and not demo_url:
-#         return JsonResponse({"error": "Provide atleast demo video or avatar video"}, status=400)
-
-#     base_dir = "tmp_videos"
-#     user_dir = os.path.join(base_dir, str(user.id))
-
-#     os.makedirs(user_dir, exist_ok=True)
-
-#     avatar_video_raw = os.path.join(user_dir, "avatar_raw.mp4")
-#     avatar_video_with_text = os.path.join(user_dir, "avatar_with_text.mp4")
-#     demo_video = os.path.join(user_dir, "demo.mp4")
-#     encoded_avatar = os.path.join(user_dir, "encoded_avatar.mp4")
-#     encoded_demo = os.path.join(user_dir, "encoded_demo.mp4")
-#     concat_list_file = os.path.join(user_dir, "concat_list.txt")
-#     final_video = os.path.join(user_dir, "final_output.mp4")
-
-#     download_video(avatar_url, avatar_video_raw)
+    if not product_id or not text:
+        return JsonResponse({"error": "Product id or text not found"}, status=404)
     
-#     if hook and avatar_url:
-#         add_multiline_text_to_video(avatar_video_raw, avatar_video_with_text, hook, font_scale=1)
-#     else: 
-#         if os.path.exists(user_dir):
-#             shutil.rmtree(user_dir)
-#         return JsonResponse({"error": "Provide atleast avatar video and hook!"}, status=400)
+    try:
+        product = Products.objects.get(id=product_id, user=user)
+        hook_ = ProductHooks.objects.filter(Products=product, text=text)
+        if hook_.exists():
+            return JsonResponse({"error": "Hook with same text and product already created!"}, status=400)
+    except Products.DoesNotExist:
+        return JsonResponse({"error": "Product not found"}, status=404)
+    
+    hook = ProductHooks.objects.create(Products=product, text=text, created_at=datetime.now())
+    return JsonResponse({"id": hook.id, "text": hook.text}, status=201)
 
-#     if demo_url != "":      
-#         download_video(demo_url, demo_video)  
-#         encode_video(avatar_video_with_text, encoded_avatar)
-#         encode_video(demo_video, encoded_demo)
-#         create_concat_file([encoded_avatar, encoded_demo], concat_list_file)
-#         concatenate_videos(concat_list_file, final_video)
-#     else:
-#         encode_video(avatar_video_with_text, encoded_avatar)
-        
-#     client = Minio(
-#         ENDPOINT_HETZNER,
-#         access_key=ACCESS_KEY_HETZNER,
-#         secret_key=SECRET_KEY_HETZNER,
-#         secure=True
-#     )
-#     if found_demo:
-#         timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_final_output.mp4"
-#     else:
-#         timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_encoded_avatar.mp4"
-#     object_name = f"videos/{user.id}/{timestamped_name}"
 
-#     try:
-#         if not client.bucket_exists(BUCKET_HETZNER):
-#             return JsonResponse({"error": f"Bucket '{BUCKET_HETZNER}' does not exist."}, status=500)
-#     except S3Error as e:
-#         return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
-#     file_path = final_video if found_demo else encoded_avatar
-#     try:
-#         client.fput_object(
-#             bucket_name=BUCKET_HETZNER,
-#             object_name=object_name,
-#             file_path=file_path,
-#             content_type="video/mp4"
-#         )
-#     except S3Error as e:
-#         return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
+@csrf_exempt
+@jwt_auth_required
+def delete_product_hooks(request, hook_id):
+    if request.method != 'DELETE':
+        return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
 
-#     media = GeneratedMedia.objects.create(
-#         user=user,
-#         file_type="video",
-#         file=object_name
-#     )
-#     video_url = f"{ENDPOINT_HETZNER}/{BUCKET_HETZNER}/{object_name}"
-#     user_folder = f"tmp_videos/{user.id}"
-#     remove_folders_and_files(user_folder)
-#     remove_folders_and_files("tmp_videos")
-#     presigned_url = client.presigned_get_object(BUCKET_HETZNER, media.file)
-#     return JsonResponse({
-#         "video_url": presigned_url
-#     }, status=201)
+    data = json.loads(request.body)
+    email = data.get('email')
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    try:
+        hook = ProductHooks.objects.get(id=hook_id, Products__user=user)
+        hook.delete()
+        return JsonResponse({"message": "Hook deleted successfully"}, status=200)
+    except ProductHooks.DoesNotExist:
+        return JsonResponse({"error": "Hook not found"}, status=404)
+
+
+@csrf_exempt
+@jwt_auth_required
+def get_all_product_hooks(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    data = json.loads(request.body)
+    email = data.get('email')
+    product_id = data.get('product_id')
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    try:
+        product = Products.objects.get(id=product_id, user=user)
+    except Products.DoesNotExist:
+        return JsonResponse({"error": "Product not found"}, status=404)
+
+    hooks = ProductHooks.objects.filter(Products=product)
+    hook_list = [{"id": h.id, "text": h.text} for h in hooks]
+    return JsonResponse({"hooks": hook_list}, status=200)
+
+@csrf_exempt
+@jwt_auth_required
+def edit_hook(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    data = json.loads(request.body)
+    email = data.get('email')
+    hook_id = data.get('hook_id')
+    text = data.get('text')
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+    
+    if not hook_id or not text: 
+        return JsonResponse({"error": "Hook id and text required."}, status=400)
+    
+    try:
+        hook = ProductHooks.objects.get(id=hook_id)
+        hook.text = text
+        hook.save()
+        return JsonResponse({"message": "Hook updated successfully"}, status=200)
+    except ProductHooks.DoesNotExist:
+        return JsonResponse({"error": "Hook not found"}, status=404)
+
+@csrf_exempt
+@jwt_auth_required
+def edit_product(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    data = json.loads(request.body)
+    email = data.get('email')
+    product_id = data.get('product_id')
+    name = data.get('name')
+    description = data.get('description')
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+    
+    if not product_id or not description: 
+        return JsonResponse({"error": "Product id and text required."}, status=400)
+    
+    try:
+        product = Products.objects.get(id=product_id)
+        product.name = name
+        product.description = description
+        product.save()
+        return JsonResponse({"message": "Product updated successfully"}, status=200)
+    except ProductHooks.DoesNotExist:
+        return JsonResponse({"error": "Product not found"}, status=404)
+

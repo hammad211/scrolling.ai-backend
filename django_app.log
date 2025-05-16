@@ -1,4 +1,4 @@
-ERROR 2025-05-15 09:45:53,423 log Internal Server Error: /check-ad-video-status/d0ad0a3a-6545-45e9-821d-6e8d447abcc2/
+ERROR 2025-05-16 07:48:28,581 log Internal Server Error: /products/create/
 Traceback (most recent call last):
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
     response = get_response(request)
@@ -6,6 +6,238 @@ Traceback (most recent call last):
     response = wrapped_callback(request, *callback_args, **callback_kwargs)
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
     return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1390, in check_ad_video_status
-    "video_url": task.result_url if task.status == "SUCCEEDED" else None
-AttributeError: 'GeneratedMedia' object has no attribute 'result_url'
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1308, in create_new_product
+    return JsonResponse({"error" "Product with this name already exists!"}, status=400)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/http/response.py", line 744, in __init__
+    raise TypeError(
+TypeError: In order to allow non-dict objects to be serialized set the safe parameter to False.
+ERROR 2025-05-16 07:49:00,165 log Internal Server Error: /products/create/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1307, in create_new_product
+    if product.name:
+AttributeError: 'QuerySet' object has no attribute 'name'
+ERROR 2025-05-16 07:49:46,442 log Internal Server Error: /products/create/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1308, in create_new_product
+    return JsonResponse({"error" "Product with this name already exists!"}, status=400)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/http/response.py", line 744, in __init__
+    raise TypeError(
+TypeError: In order to allow non-dict objects to be serialized set the safe parameter to False.
+ERROR 2025-05-16 07:51:38,658 log Internal Server Error: /products/delete/10/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+TypeError: delete_product() got an unexpected keyword argument 'product_id'
+ERROR 2025-05-16 07:57:51,215 log Internal Server Error: /products/hooks/create/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1377, in create_product_hooks
+    hook_ = ProductHooks.objects.get(Products=product, text=text, user=user)
+UnboundLocalError: local variable 'product' referenced before assignment
+ERROR 2025-05-16 07:58:25,645 log Internal Server Error: /products/hooks/create/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1377, in create_product_hooks
+    hook_ = ProductHooks.objects.filter(product=product, text=text, user=user)
+UnboundLocalError: local variable 'product' referenced before assignment
+ERROR 2025-05-16 07:58:36,743 log Internal Server Error: /products/hooks/create/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1377, in create_product_hooks
+    hook_ = ProductHooks.objects.filter(Products=product, text=text, user=user)
+UnboundLocalError: local variable 'product' referenced before assignment
+ERROR 2025-05-16 07:59:06,748 log Internal Server Error: /products/hooks/create/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1379, in create_product_hooks
+    hook_ = ProductHooks.objects.filter(Products=product, text=text, user=user)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1481, in filter
+    return self._filter_or_exclude(False, args, kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1499, in _filter_or_exclude
+    clone._filter_or_exclude_inplace(negate, args, kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1506, in _filter_or_exclude_inplace
+    self._query.add_q(Q(*args, **kwargs))
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1643, in add_q
+    clause, _ = self._add_q(q_object, can_reuse)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1675, in _add_q
+    child_clause, needed_inner = self.build_filter(
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1523, in build_filter
+    lookups, parts, reffed_expression = self.solve_lookup_type(arg, summarize)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1330, in solve_lookup_type
+    _, field, _, lookup_parts = self.names_to_path(lookup_splitted, self.get_meta())
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1802, in names_to_path
+    raise FieldError(
+django.core.exceptions.FieldError: Cannot resolve keyword 'user' into field. Choices are: Products, Products_id, created_at, id, text
+ERROR 2025-05-16 07:59:19,560 log Internal Server Error: /products/hooks/create/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1379, in create_product_hooks
+    hook_ = ProductHooks.objects.filter(product=product, text=text, user=user)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1481, in filter
+    return self._filter_or_exclude(False, args, kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1499, in _filter_or_exclude
+    clone._filter_or_exclude_inplace(negate, args, kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1506, in _filter_or_exclude_inplace
+    self._query.add_q(Q(*args, **kwargs))
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1643, in add_q
+    clause, _ = self._add_q(q_object, can_reuse)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1675, in _add_q
+    child_clause, needed_inner = self.build_filter(
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1523, in build_filter
+    lookups, parts, reffed_expression = self.solve_lookup_type(arg, summarize)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1330, in solve_lookup_type
+    _, field, _, lookup_parts = self.names_to_path(lookup_splitted, self.get_meta())
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1802, in names_to_path
+    raise FieldError(
+django.core.exceptions.FieldError: Cannot resolve keyword 'product' into field. Choices are: Products, Products_id, created_at, id, text
+ERROR 2025-05-16 08:01:02,059 log Internal Server Error: /products/hooks/create/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1379, in create_product_hooks
+    hook_ = ProductHooks.objects.filter(product=product, text=text)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1481, in filter
+    return self._filter_or_exclude(False, args, kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1499, in _filter_or_exclude
+    clone._filter_or_exclude_inplace(negate, args, kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 1506, in _filter_or_exclude_inplace
+    self._query.add_q(Q(*args, **kwargs))
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1643, in add_q
+    clause, _ = self._add_q(q_object, can_reuse)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1675, in _add_q
+    child_clause, needed_inner = self.build_filter(
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1523, in build_filter
+    lookups, parts, reffed_expression = self.solve_lookup_type(arg, summarize)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1330, in solve_lookup_type
+    _, field, _, lookup_parts = self.names_to_path(lookup_splitted, self.get_meta())
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/sql/query.py", line 1802, in names_to_path
+    raise FieldError(
+django.core.exceptions.FieldError: Cannot resolve keyword 'product' into field. Choices are: Products, Products_id, created_at, id, text
+ERROR 2025-05-16 10:32:45,979 log Internal Server Error: /products/hooks/delete/8/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1395, in delete_product_hooks
+    data = json.loads(request.body)
+  File "/usr/lib/python3.10/json/__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+  File "/usr/lib/python3.10/json/decoder.py", line 337, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+  File "/usr/lib/python3.10/json/decoder.py", line 355, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+ERROR 2025-05-16 10:32:46,118 log Internal Server Error: /products/hooks/delete/9/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1395, in delete_product_hooks
+    data = json.loads(request.body)
+  File "/usr/lib/python3.10/json/__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+  File "/usr/lib/python3.10/json/decoder.py", line 337, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+  File "/usr/lib/python3.10/json/decoder.py", line 355, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+ERROR 2025-05-16 11:18:16,707 log Internal Server Error: /products/delete/7/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1340, in delete_product
+    data = json.loads(request.body)
+  File "/usr/lib/python3.10/json/__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+  File "/usr/lib/python3.10/json/decoder.py", line 337, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+  File "/usr/lib/python3.10/json/decoder.py", line 355, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)

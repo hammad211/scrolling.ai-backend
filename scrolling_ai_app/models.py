@@ -97,6 +97,18 @@ class Avatars(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='avatars', null=True, blank=True)
     file = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
+
+class Products(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='products')
+    name = models.CharField(max_length=100, unique=True)
+    description = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+class ProductHooks(models.Model):
+    Products = models.ForeignKey(Products, on_delete=models.CASCADE, related_name='product_hooks')
+    text = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
 # class UserMediaMapping(models.Model):
 #     user =  models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_references')
 #     image = models.ForeignKey('GeneratedMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='image_references')
