@@ -152,7 +152,7 @@ def create_checkout_session(request):
 
 
 @csrf_exempt
-@jwt_auth_required
+#@jwt_auth_required
 def stripe_webhook(request):
     payload = request.body
     sig_header = request.META.get("HTTP_STRIPE_SIGNATURE")
