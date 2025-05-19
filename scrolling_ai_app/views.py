@@ -39,6 +39,8 @@ import shutil
 import uuid
 import traceback
 from celery import shared_task
+import re
+import openai
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
@@ -332,6 +334,22 @@ def upgrade_subscription(request):
         stripe_subscription = stripe.Subscription.retrieve(subscription_id)
 
         old_item_id = stripe_subscription["items"]["data"][0]["id"]
+        try:
+            plan = Plan.objects.get(price_id=new_price_id)
+        except Plan.DoesNotExist:
+            return JsonResponse({"error": "Plan not found"}, status=404)
+        plan_name = plan.name
+        plan_amount = plan.amount
+        plan_interval = plan.interval
+        status = 'active'
+        start_date = datetime.now()
+        end_date = start_date + timedelta(days=30)
+        plan_id = plan.id
+        stripe_subscription_id = subscription_id
+        stripe_price_id = new_price_id
+        avatars = plan.avatars
+        videos = plan.videos
+        campaigns = plan.campaigns
 
         updated_subscription = stripe.Subscription.modify(
             subscription_id,
@@ -341,7 +359,19 @@ def upgrade_subscription(request):
             }],
             proration_behavior='none'  # or 'create_prorations' if immediate billing
         )
-
+        subscription.plan_name = plan_name
+        subscription.plan_amount = plan_amount
+        subscription.plan_interval = plan_interval
+        subscription.status = status
+        subscription.start_date = start_date
+        subscription.end_date = end_date
+        subscription.plan_id = plan_id
+        subscription.stripe_subscription_id = stripe_subscription_id
+        subscription.stripe_price_id = stripe_price_id
+        subscription.avatars = avatars
+        subscription.videos = videos
+        subscription.campaigns = campaigns
+        subscription.save()
         return JsonResponse({"message": "Subscription updated successfully"})
 
     except Exception as e:
@@ -410,6 +440,14 @@ def generate_image(request):
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
 
+    try:
+        subscription = Subscription.objects.get(user_id=user.id)
+        subscription_video_count = subscription.avatars
+        if subscription_video_count == 0:
+            return JsonResponse({"error": "Avatars limit exceeded, please upgrade subscription!"}, status=400)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+    
     response = requests.post(url, headers=headers, files=files)
 
     if response.status_code == 200:
@@ -444,7 +482,8 @@ def generate_image(request):
             style=style,
             aspect_ratio=aspect_ratio,
         )
-
+        subscription.avatars -= 1
+        subscription.save()
         presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, object_path)
 
         return JsonResponse({
@@ -518,6 +557,14 @@ def generate_video_from_image(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
         
+        try:
+            subscription = Subscription.objects.get(user_id=user.id)
+            subscription_video_count = subscription.videos
+            if subscription_video_count == 0:
+                return JsonResponse({"error": "Videos limit exceeded, please upgrade subscription!"}, status=400)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
         if not image_id:
             return JsonResponse({"error": "No image file uploaded"}, status=400)
         
@@ -577,6 +624,8 @@ def generate_video_from_image(request):
 
         response = requests.post(url, json=payload, headers=headers)
         if response.status_code == 200:
+            subscription.videos -= 1
+            subscription.save()
             data = response.json()
             id = data['id']
             temp_filename = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.mp4"
@@ -1260,6 +1309,14 @@ def create_ad_video(request):
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
 
+    try:
+        subscription = Subscription.objects.get(user_id=user.id)
+        subscription_video_count = subscription.videos
+        if subscription_video_count == 0:
+            return JsonResponse({"error": "Videos limit exceeded, please upgrade subscription!"}, status=400)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+    
     if not avatar_url and not demo_url:
         return JsonResponse({"error": "Provide at least demo video or avatar video"}, status=400)
 
@@ -1268,7 +1325,8 @@ def create_ad_video(request):
         return JsonResponse({
             "error": "There is already one video in generation. Try again later!"
         }, status=429)
-    
+    subscription.videos -= 1
+    subscription.save()
     media = GeneratedMedia.objects.create(
         user=user,
         file_type="video",
@@ -1430,7 +1488,7 @@ def get_all_product_hooks(request):
     except Products.DoesNotExist:
         return JsonResponse({"error": "Product not found"}, status=404)
 
-    hooks = ProductHooks.objects.filter(Products=product)
+    hooks = ProductHooks.objects.filter(Products=product).order_by('-created_at')
     hook_list = [{"id": h.id, "text": h.text} for h in hooks]
     return JsonResponse({"hooks": hook_list}, status=200)
 
@@ -1490,3 +1548,65 @@ def edit_product(request):
     except ProductHooks.DoesNotExist:
         return JsonResponse({"error": "Product not found"}, status=404)
 
+@csrf_exempt
+@jwt_auth_required
+def generate_hooks(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    data = json.loads(request.body)
+    email = data.get('email')
+    product_id = data.get('product_id')
+    product = Products.objects.filter(id=product_id)
+    
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+    
+    try:
+        product = Products.objects.get(id=product_id)
+    except Products.DoesNotExist:
+        return JsonResponse({"error": "Product not found"}, status=404)
+
+    openai.api_key = os.getenv("OPENAI_API_KEY")
+    prompt = (
+        f"Generate 5 short, emotionally engaging viral hooks for a short-form video. "
+        f"The topic is: '{product.name}'.\n"
+        "Each hook should:\n"
+        "- Be under 15 words\n"
+        "- Capture attention in the first 3 seconds\n"
+        "- Be written for TikTok/YouTube Shorts/Instagram Reels\n"
+        "- Include curiosity, urgency, or shock factor where possible\n"
+        "\nReturn only the hooks as a numbered list."
+    )
+
+    try:
+        response = openai.ChatCompletion.create(
+            model="gpt-3.5-turbo",
+            messages=[
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.8,
+            max_tokens=200,
+        )
+
+        hooks_text = response['choices'][0]['message']['content']
+        hooks = hooks_text.split("\n")
+
+    except Exception as e:
+        print("Error generating hooks:", e)
+        return []
+
+    
+    cleaned_list = [item.split('. ', 1)[1].strip('"') for item in hooks]
+    saved_hooks = []
+    for hook_text in cleaned_list:
+        hook_entry = ProductHooks.objects.create(Products=product, text=hook_text)
+        saved_hooks.append(hook_entry.text)
+
+    return JsonResponse({
+        "message": "Hooks generated and saved successfully.",
+        "hooks": saved_hooks
+    })
