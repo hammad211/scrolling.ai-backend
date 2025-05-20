@@ -39,4 +39,6 @@ urlpatterns = [
     path('products/hooks/edit/', views.edit_hook, name='edit_hook'),
     path('products/edit/', views.edit_product, name='edit_product'),
     path('generate-hooks/', views.generate_hooks, name='generate_hooks'),
+    path('get-user-campaigns/', views.get_all_campaigns, name='get_all_campiagns'),
+    path('create-campaign/', views.create_campaign, name='create_campaign'),
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
