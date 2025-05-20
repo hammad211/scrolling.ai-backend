@@ -1,4 +1,4 @@
-ERROR 2025-05-15 09:45:53,423 log Internal Server Error: /check-ad-video-status/d0ad0a3a-6545-45e9-821d-6e8d447abcc2/
+ERROR 2025-05-19 13:02:43,121 log Internal Server Error: /generate-hooks/
 Traceback (most recent call last):
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
     response = get_response(request)
@@ -6,6 +6,8 @@ Traceback (most recent call last):
     response = wrapped_callback(request, *callback_args, **callback_kwargs)
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
     return view_func(request, *args, **kwargs)
-  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1390, in check_ad_video_status
-    "video_url": task.result_url if task.status == "SUCCEEDED" else None
-AttributeError: 'GeneratedMedia' object has no attribute 'result_url'
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1607, in generate_hooks
+    hook_entry = ProductHooks.objects.create(Products=product, text=hook_text)
+NameError: name 'hook' is not defined. Did you mean: 'hooks'?
