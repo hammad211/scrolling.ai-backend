@@ -1,7 +1,9 @@
 from django.db import models
 from django.contrib.auth import get_user_model
 from django.utils import timezone
+from django.contrib.postgres.fields import ArrayField
 import uuid 
+import json
 
 User = get_user_model()
 
@@ -109,6 +111,27 @@ class ProductHooks(models.Model):
     text = models.CharField(max_length=500)
     created_at = models.DateTimeField(auto_now_add=True)
 
+class Campaigns(models.Model):
+    product = models.ForeignKey(Products, on_delete=models.CASCADE, related_name='product_campaigns', blank=True, null=True)
+    name = models.CharField(max_length=100, blank=True, null=True, default="No Account")
+    account = models.CharField(max_length=100)
+    description = models.TextField()
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='capaign_users')
+    status = models.CharField(max_length=100, blank=True, null=True)
+    next_video_interval = ArrayField(
+        models.CharField(max_length=100), 
+        blank=True, 
+        null=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    video = models.ForeignKey(GeneratedMedia, on_delete=models.CASCADE, null=True, blank=True, related_name='video_references')
+    demo = models.ForeignKey(DemoVideos, on_delete=models.CASCADE, null=True, blank=True, related_name='demo_references')
+
+    def set_intervals(self, intervals):
+        self.next_video_interval = json.dumps(intervals)
+
+    def get_intervals(self):
+        return json.loads(self.next_video_interval or "[]")
 # class UserMediaMapping(models.Model):
 #     user =  models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_references')
 #     image = models.ForeignKey('GeneratedMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='image_references')

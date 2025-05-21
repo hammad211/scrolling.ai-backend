@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks
+from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns
 from django.core.files import File
 from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
@@ -1357,7 +1357,7 @@ def create_new_product(request):
         user = User.objects.get(email=email)
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
-
+    print("name", request.body)
     name = data.get('name')
     description = data.get('description')
     if name and description:
@@ -1610,3 +1610,142 @@ def generate_hooks(request):
         "message": "Hooks generated and saved successfully.",
         "hooks": saved_hooks
     })
+
+@csrf_exempt
+@jwt_auth_required
+def get_all_campaigns(request):
+    if request.method != "POST":
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    
+    data = json.loads(request.body)
+    email = data.get('email')
+    
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+    
+    campaigns_qs = Campaigns.objects.filter(user=user).values(
+        'id', 'name', 'description', 'status', 'next_video_interval', 'created_at',
+        'product_id', 'user_id'
+    )
+    return JsonResponse({'campaigns': list(campaigns_qs)})
+
+@csrf_exempt
+@jwt_auth_required
+def create_campaign(request):
+    if request.method != "POST":
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    email = data.get('email')
+    product_id = data.get('productId')
+    demo_id = data.get('demoId')
+    video_id = data.get('videoId')
+
+    if not email:
+        return JsonResponse({"error": "Email not provided"}, status=400)
+    
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+    
+    try:
+        product = Products.objects.get(id=product_id) if product_id else None
+    except Products.DoesNotExist:
+        return JsonResponse({"error": "Product not found"}, status=404)
+
+    try:
+        demo = DemoVideos.objects.get(id=demo_id) if demo_id else None
+    except DemoVideos.DoesNotExist:
+        return JsonResponse({"error": "Demo not found"}, status=404)
+
+    try:
+        video = GeneratedMedia.objects.get(id=video_id) if video_id else None
+    except GeneratedMedia.DoesNotExist:
+        return JsonResponse({"error": "Video not found"}, status=404)
+
+    campaign = Campaigns.objects.create(
+        product=product,
+        user=user,
+        demo=demo,
+        video=video,
+        account = "No Account",
+        next_video_interval = ['12:00 PM', '12:00 AM'],
+        name=data.get("name", "Untitled Campaign"),
+        description=data.get("description", ""),
+        status="RUNNING"
+    )
+
+    return JsonResponse({
+        "message": "Campaign created successfully!",
+        "campaignId": campaign.id
+    }, status=201)
+
+@csrf_exempt
+#@jwt_auth_required
+def update_campaign(request, campaign_id):
+    if request.method != "PATCH":
+        return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    # Optional relationships
+    if 'productId' in data:
+        try:
+            campaign.product = Products.objects.get(id=data['productId'])
+        except Products.DoesNotExist:
+            return JsonResponse({"error": "Product not found"}, status=404)
+
+    if 'demoId' in data:
+        try:
+            campaign.demo = DemoVideos.objects.get(id=data['demoId'])
+        except DemoVideos.DoesNotExist:
+            return JsonResponse({"error": "Demo not found"}, status=404)
+
+    if 'videoId' in data:
+        try:
+            campaign.video = GeneratedMedia.objects.get(id=data['videoId'])
+        except GeneratedMedia.DoesNotExist:
+            return JsonResponse({"error": "Video not found"}, status=404)
+
+    if 'name' in data:
+        campaign.name = data['name']
+    
+    if 'description' in data:
+        campaign.description = data['description']
+
+    if 'account' in data:
+        campaign.account = data['account']
+
+    if 'status' in data:
+        if data['status'] == "RUNNING" or data['status'] == "PAUSED":
+            campaign.status = data['status']
+        else:
+            return JsonResponse({"error": "Invalid status value"}, status=400)
+
+    if 'next_video_interval' in data:
+        intervals = data['next_video_interval']
+        if isinstance(intervals, list) and all(isinstance(i, str) for i in intervals):
+            campaign.next_video_interval = intervals
+        else:
+            return JsonResponse({"error": "Invalid format for next_video_interval. Must be a list of strings."}, status=400)
+
+    campaign.save()
+
+    return JsonResponse({"message": "Campaign updated successfully!"}, status=200)
