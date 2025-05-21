@@ -1634,7 +1634,7 @@ def get_all_campaigns(request):
     return JsonResponse({'campaigns': list(campaigns_qs)})
 
 @csrf_exempt
-#@jwt_auth_required
+@jwt_auth_required
 def create_campaign(request):
     if request.method != "POST":
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
@@ -1677,6 +1677,8 @@ def create_campaign(request):
         user=user,
         demo=demo,
         video=video,
+        account = "No Account",
+        next_video_interval = ['12:00 PM', '12:00 AM'],
         name=data.get("name", "Untitled Campaign"),
         description=data.get("description", ""),
         status="RUNNING"
@@ -1686,3 +1688,64 @@ def create_campaign(request):
         "message": "Campaign created successfully!",
         "campaignId": campaign.id
     }, status=201)
+
+@csrf_exempt
+#@jwt_auth_required
+def update_campaign(request, campaign_id):
+    if request.method != "PATCH":
+        return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    # Optional relationships
+    if 'productId' in data:
+        try:
+            campaign.product = Products.objects.get(id=data['productId'])
+        except Products.DoesNotExist:
+            return JsonResponse({"error": "Product not found"}, status=404)
+
+    if 'demoId' in data:
+        try:
+            campaign.demo = DemoVideos.objects.get(id=data['demoId'])
+        except DemoVideos.DoesNotExist:
+            return JsonResponse({"error": "Demo not found"}, status=404)
+
+    if 'videoId' in data:
+        try:
+            campaign.video = GeneratedMedia.objects.get(id=data['videoId'])
+        except GeneratedMedia.DoesNotExist:
+            return JsonResponse({"error": "Video not found"}, status=404)
+
+    if 'name' in data:
+        campaign.name = data['name']
+    
+    if 'description' in data:
+        campaign.description = data['description']
+
+    if 'account' in data:
+        campaign.account = data['account']
+
+    if 'status' in data:
+        if data['status'] == "RUNNING" or data['status'] == "PAUSED":
+            campaign.status = data['status']
+        else:
+            return JsonResponse({"error": "Invalid status value"}, status=400)
+
+    if 'next_video_interval' in data:
+        intervals = data['next_video_interval']
+        if isinstance(intervals, list) and all(isinstance(i, str) for i in intervals):
+            campaign.next_video_interval = intervals
+        else:
+            return JsonResponse({"error": "Invalid format for next_video_interval. Must be a list of strings."}, status=400)
+
+    campaign.save()
+
+    return JsonResponse({"message": "Campaign updated successfully!"}, status=200)
