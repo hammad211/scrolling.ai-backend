@@ -1692,7 +1692,7 @@ def create_campaign(request):
     }, status=201)
 
 @csrf_exempt
-#@jwt_auth_required
+@jwt_auth_required
 def update_campaign(request, campaign_id):
     if request.method != "PATCH":
         return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
@@ -1749,11 +1749,11 @@ def update_campaign(request, campaign_id):
             return JsonResponse({"error": "Invalid format for next_video_interval. Must be a list of strings."}, status=400)
 
     campaign.save()
-
-    return JsonResponse({"message": "Campaign updated successfully!"}, status=200)
+    campaign_data = model_to_dict(campaign)
+    return JsonResponse(campaign_data, safe=False, status=200)
 
 @csrf_exempt
-# @jwt_auth_required
+@jwt_auth_required
 def get_campaign_by_id(request, campaign_id):
     if request.method != "GET":
         return JsonResponse({"error": "Only GET method allowed"}, status=405)
