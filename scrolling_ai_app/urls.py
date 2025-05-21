@@ -40,6 +40,7 @@ urlpatterns = [
     path('api/products/edit/', views.edit_product, name='edit_product'),
     path('api/generate-hooks/', views.generate_hooks, name='generate_hooks'),
     path('api/get-user-campaigns/', views.get_all_campaigns, name='get_all_campiagns'),
+    path('api/get-campaign-by-id/<int:campaign_id>/', views.get_campaign_by_id, name='get_campaign_by_id'),
     path('api/create-campaign/', views.create_campaign, name='create_campaign'),
     path('api/update-campaign/<int:campaign_id>/', views.update_campaign, name="update_campaign")
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
