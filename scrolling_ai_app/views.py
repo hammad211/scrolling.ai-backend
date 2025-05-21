@@ -146,8 +146,10 @@ def create_checkout_session(request):
                     "user_id": str(user.stripe_customer_id)
                 }
             },
-            success_url="http://localhost:3000/dashboard",
-            cancel_url="http://localhost:3000/cancel",
+            # success_url="http://localhost:3000/dashboard",
+            # cancel_url="http://localhost:3000/cancel",
+            success_url="https://scrolling.ai/dashboard",
+            cancel_url="https://scrolling.ai/cancel",
         )
 
         return JsonResponse({"sessionUrl": session.url})
@@ -1749,3 +1751,17 @@ def update_campaign(request, campaign_id):
     campaign.save()
 
     return JsonResponse({"message": "Campaign updated successfully!"}, status=200)
+
+@csrf_exempt
+# @jwt_auth_required
+def get_campaign_by_id(request, campaign_id):
+    if request.method != "GET":
+        return JsonResponse({"error": "Only GET method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+        campaign_data = model_to_dict(campaign)
+        return JsonResponse(campaign_data, safe=False, status=200)
+        
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
