@@ -3,6 +3,7 @@ import textwrap
 import requests
 import subprocess
 import os
+import shutil
 
 def add_multiline_text_to_video(input_path, output_path, hook,font_scale=1, color=(255, 255, 255), line_spacing=10):
     print(f"Adding text to video: {input_path}")
@@ -94,28 +95,8 @@ def concatenate_videos(concat_file_path, output_path):
     print(f"Final video saved to: {output_path}")
 
 def remove_folders_and_files(user_folder):
-    # List of file paths to remove
-    file_paths = [
-        f"{user_folder}/avatar_raw.mp4",
-        f"{user_folder}/avatar_with_text.mp4",
-        f"{user_folder}/demo.mp4",
-        f"{user_folder}/encoded_avatar.mp4",
-        f"{user_folder}/encoded_demo.mp4",
-        f"{user_folder}/concat_list.txt",
-        f"{user_folder}/final_output.mp4"
-    ]
-
-    # Remove files if they exist
-    for path in file_paths:
-        if os.path.exists(path):
-            try:
-                os.remove(path)
-            except Exception as e:
-                print(f"Error removing {path}: {e}")
-
-    # Optionally remove the folder if it's empty
-    if os.path.isdir(user_folder) and not os.listdir(user_folder):
+    if os.path.exists(user_folder):
         try:
-            os.rmdir(user_folder)  # Only removes empty folder
+            shutil.rmtree(user_folder)
         except Exception as e:
-            print(f"Error removing directory {user_folder}: {e}")
+            print(f"Error removing folder {user_folder}: {e}")

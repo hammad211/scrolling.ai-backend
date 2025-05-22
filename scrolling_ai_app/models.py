@@ -126,7 +126,8 @@ class Campaigns(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     video = models.ForeignKey(GeneratedMedia, on_delete=models.CASCADE, null=True, blank=True, related_name='video_references')
     demo = models.ForeignKey(DemoVideos, on_delete=models.CASCADE, null=True, blank=True, related_name='demo_references')
-
+    task_id = models.CharField(max_length=100, blank=True, null=True)
+    file = models.TextField()
     def set_intervals(self, intervals):
         self.next_video_interval = json.dumps(intervals)
 
