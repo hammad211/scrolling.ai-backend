@@ -30,6 +30,7 @@ urlpatterns = [
     path('api/upload-demos/', views.upload_demos, name='upload-demos'),
     path('api/create-video/', views.create_ad_video, name='create-video'),
     path('api/check-ad-video-status/<str:task_id>/', views.check_video_status, name='check-ad-video-status'),
+    path('api/check-campaign-video-status/<str:task_id>/', views.check_campaign_video_status, name='check-campaign-video-status'),
     path('api/products/create/', views.create_new_product, name='create_new_product'),
     path('api/products/user/', views.get_all_user_products, name='get_all_user_products'),
     path('api/products/delete/<int:product_id>/', views.delete_product, name='delete_product'),

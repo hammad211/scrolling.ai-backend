@@ -1215,6 +1215,28 @@ def check_video_status(request, task_id):
         })
     except GeneratedMedia.DoesNotExist:
         return JsonResponse({"error": "Media not found"}, status=404)
+    
+@csrf_exempt
+@jwt_auth_required
+def check_campaign_video_status(request, task_id):
+    try:
+        media = Campaigns.objects.get(task_id=task_id)
+        presigned_url = None
+        if media.status == "SUCCEEDED":
+            client = Minio(
+                ENDPOINT_HETZNER,
+                access_key=ACCESS_KEY_HETZNER,
+                secret_key=SECRET_KEY_HETZNER,
+                secure=True
+            )
+            presigned_url = client.presigned_get_object(BUCKET_HETZNER, media.file)
+
+        return JsonResponse({
+            "status": media.status,
+            "video_url": presigned_url
+        })
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
 
 @shared_task(bind=True)
 def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, found_demo):
@@ -1282,14 +1304,78 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
         media.save()
 
         remove_folders_and_files(user_dir)
-        remove_folders_and_files(base_dir)
 
     except Exception as e:
         media = GeneratedMedia.objects.get(id=media_id)
         media.status = "FAILED"
         media.save()
         raise self.retry(exc=e, countdown=60, max_retries=3)
-    
+
+@shared_task(bind=True)
+def process_campaign_video_task(self, campaign_id, media_id, demo_id):
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+        media = GeneratedMedia.objects.get(id=media_id)
+        demo = DemoVideos.objects.get(id=demo_id)
+        user = campaign.user
+
+        base_dir = "tmp_videos"
+        user_dir = os.path.join(base_dir, str(user.id))
+        os.makedirs(user_dir, exist_ok=True)
+
+        media_video_path = os.path.join(user_dir, "media.mp4")
+        demo_video_path = os.path.join(user_dir, "demo.mp4")
+        encoded_media = os.path.join(user_dir, "encoded_media.mp4")
+        encoded_demo = os.path.join(user_dir, "encoded_demo.mp4")
+        concat_list_file = os.path.join(user_dir, "concat_list.txt")
+        final_video = os.path.join(user_dir, "final_output.mp4")
+
+        client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+
+        client.fget_object(BUCKET_HETZNER, media.file, media_video_path)
+        client.fget_object(BUCKET_HETZNER, demo.file, demo_video_path)
+
+        encode_video(media_video_path, encoded_media)
+        encode_video(demo_video_path, encoded_demo)
+
+        create_concat_file([encoded_media, encoded_demo], concat_list_file)
+        concatenate_videos(concat_list_file, final_video)
+
+        timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_final.mp4"
+        object_name = f"campaigns/{user.id}/{timestamped_name}"
+
+        if not client.bucket_exists(BUCKET_HETZNER):
+            campaign.status = "FAILED"
+            campaign.save()
+            return
+
+        client.fput_object(
+            bucket_name=BUCKET_HETZNER,
+            object_name=object_name,
+            file_path=final_video,
+            content_type="video/mp4"
+        )
+
+        campaign.status = "SUCCEEDED"
+        campaign.file = object_name
+        campaign.save()
+
+        remove_folders_and_files(user_dir)
+
+    except Exception as e:
+        try:
+            campaign = Campaigns.objects.get(id=campaign_id)
+            campaign.status = "FAILED"
+            campaign.save()
+        except:
+            pass
+        raise self.retry(exc=e, countdown=60, max_retries=3)
+
 @csrf_exempt
 @jwt_auth_required
 def create_ad_video(request):
@@ -1674,6 +1760,12 @@ def create_campaign(request):
     except GeneratedMedia.DoesNotExist:
         return JsonResponse({"error": "Video not found"}, status=404)
 
+    existing_pending_task = Campaigns.objects.filter(user=user, status="PENDING").first()
+    if existing_pending_task:
+        return JsonResponse({
+            "error": "There is already one campaign video in generation. Try again later!"
+        }, status=429)
+    
     campaign = Campaigns.objects.create(
         product=product,
         user=user,
@@ -1683,13 +1775,18 @@ def create_campaign(request):
         next_video_interval = ['12:00 PM', '12:00 AM'],
         name=data.get("name", "Untitled Campaign"),
         description=data.get("description", ""),
-        status="RUNNING"
+        status="PENDING"
     )
 
+    task = process_campaign_video_task.delay(campaign.id ,video_id, demo.id)
+    campaign.task_id = task.id
+    campaign.save()
+
     return JsonResponse({
-        "message": "Campaign created successfully!",
-        "campaignId": campaign.id
-    }, status=201)
+        "message": "Video processing started",
+        "campaign_id": campaign.id,
+        "task_id": task.id
+    }, status=202)
 
 @csrf_exempt
 @jwt_auth_required
