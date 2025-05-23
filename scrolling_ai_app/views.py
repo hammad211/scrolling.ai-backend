@@ -1245,7 +1245,7 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
         user = User.objects.get(id=user_id)
         media = GeneratedMedia.objects.get(id=media_id)
 
-        base_dir = os.path.join(BASE_DIR, "tmp_videos")
+        base_dir = os.path.join(BASE_DIR, "tmp_videos", "ugc")
         user_dir = os.path.join(base_dir, str(user.id))
         os.makedirs(user_dir, exist_ok=True)
 
@@ -1321,7 +1321,7 @@ def process_campaign_video_task(self, campaign_id, media_id, demo_id):
         demo = DemoVideos.objects.get(id=demo_id)
         user = campaign.user
 
-        base_dir = os.path.join(BASE_DIR, "tmp_videos")
+        base_dir = os.path.join(BASE_DIR, "tmp_videos", "campaigns")
         user_dir = os.path.join(base_dir, str(user.id))
         os.makedirs(user_dir, exist_ok=True)
 
