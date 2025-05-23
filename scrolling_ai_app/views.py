@@ -1858,8 +1858,18 @@ def get_campaign_by_id(request, campaign_id):
         return JsonResponse({"error": "Only GET method allowed"}, status=405)
 
     try:
+        presigned_url = ""
         campaign = Campaigns.objects.get(id=campaign_id)
         campaign_data = model_to_dict(campaign)
+        if campaign.status == "SUCCEEDED" or campaign.status == "RUNNING":
+            client = Minio(
+                ENDPOINT_HETZNER,
+                access_key=ACCESS_KEY_HETZNER,
+                secret_key=SECRET_KEY_HETZNER,
+                secure=True
+            )
+            presigned_url = client.presigned_get_object(BUCKET_HETZNER, campaign.file)
+        campaign_data['url']= presigned_url
         return JsonResponse(campaign_data, safe=False, status=200)
         
     except Campaigns.DoesNotExist:
