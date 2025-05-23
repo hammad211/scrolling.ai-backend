@@ -1718,7 +1718,7 @@ def get_all_campaigns(request):
         return JsonResponse({"error": "User not found"}, status=404)
     
     campaigns_qs = Campaigns.objects.filter(user=user).values(
-        'id', 'name', 'description', 'status', 'next_video_interval', 'created_at',
+        'id', 'task_id','name', 'description', 'status', 'next_video_interval', 'created_at',
         'product_id', 'user_id'
     )
     return JsonResponse({'campaigns': list(campaigns_qs)})
