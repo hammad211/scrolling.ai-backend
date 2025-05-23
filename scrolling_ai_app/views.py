@@ -1241,10 +1241,11 @@ def check_campaign_video_status(request, task_id):
 @shared_task(bind=True)
 def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, found_demo):
     try:
+        BASE_DIR = os.path.dirname(os.path.abspath(__file__))
         user = User.objects.get(id=user_id)
         media = GeneratedMedia.objects.get(id=media_id)
 
-        base_dir = "tmp_videos"
+        base_dir = os.path.join(BASE_DIR, "tmp_videos")
         user_dir = os.path.join(base_dir, str(user.id))
         os.makedirs(user_dir, exist_ok=True)
 
@@ -1314,12 +1315,13 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
 @shared_task(bind=True)
 def process_campaign_video_task(self, campaign_id, media_id, demo_id):
     try:
+        BASE_DIR = os.path.dirname(os.path.abspath(__file__))
         campaign = Campaigns.objects.get(id=campaign_id)
         media = GeneratedMedia.objects.get(id=media_id)
         demo = DemoVideos.objects.get(id=demo_id)
         user = campaign.user
 
-        base_dir = "tmp_videos"
+        base_dir = os.path.join(BASE_DIR, "tmp_videos")
         user_dir = os.path.join(base_dir, str(user.id))
         os.makedirs(user_dir, exist_ok=True)
 
