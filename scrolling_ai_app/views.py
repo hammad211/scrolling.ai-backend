@@ -1363,7 +1363,7 @@ def process_campaign_video_task(self, campaign_id, media_id, demo_id):
             content_type="video/mp4"
         )
 
-        campaign.status = "RUNNING"
+        campaign.status = "SUCCEEDED"
         campaign.file = object_name
         campaign.save()
 
