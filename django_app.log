@@ -41,3 +41,78 @@ Traceback (most recent call last):
   File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1722, in get_all_campaigns
     'product_id', 'user_id', 'task_id'
 NameError: name 'task_id' is not defined
+ERROR 2025-05-23 11:59:54,247 log Internal Server Error: /api/delete-campaign/1/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1895, in delete_campaign
+    campaign = Campaigns.objects.get(id=campaign_id, user=user)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 633, in get
+    raise self.model.DoesNotExist(
+scrolling_ai_app.models.Campaigns.DoesNotExist: Campaigns matching query does not exist.
+ERROR 2025-05-23 12:00:36,226 log Internal Server Error: /api/delete-campaign/1/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1895, in delete_campaign
+    campaign = Campaigns.objects.get(id=campaign_id, user=user)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 633, in get
+    raise self.model.DoesNotExist(
+scrolling_ai_app.models.Campaigns.DoesNotExist: Campaigns matching query does not exist.
+ERROR 2025-05-23 12:02:11,122 log Internal Server Error: /api/delete-campaign/1/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1895, in delete_campaign
+    campaign = Campaigns.objects.get(id=campaign_id)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 633, in get
+    raise self.model.DoesNotExist(
+scrolling_ai_app.models.Campaigns.DoesNotExist: Campaigns matching query does not exist.
+ERROR 2025-05-23 12:03:34,606 log Internal Server Error: /api/delete-campaign/1/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1895, in delete_campaign
+    campaign = Campaigns.objects.get(id=campaign_id, user=user)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 633, in get
+    raise self.model.DoesNotExist(
+scrolling_ai_app.models.Campaigns.DoesNotExist: Campaigns matching query does not exist.
+ERROR 2025-05-23 12:03:43,719 log Internal Server Error: /api/delete-campaign/1/
+Traceback (most recent call last):
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/scrolling_ai_app/views.py", line 1895, in delete_campaign
+    campaign = Campaigns.objects.get(id=campaign_id, user=user)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/moazzam/Desktop/Office work/Scrolling ai backend/scrolling_ai/venv/lib/python3.10/site-packages/django/db/models/query.py", line 633, in get
+    raise self.model.DoesNotExist(
+scrolling_ai_app.models.Campaigns.DoesNotExist: Campaigns matching query does not exist.
