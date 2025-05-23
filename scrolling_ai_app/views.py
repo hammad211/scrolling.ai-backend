@@ -1718,9 +1718,9 @@ def get_all_campaigns(request):
         return JsonResponse({"error": "User not found"}, status=404)
     
     campaigns_qs = Campaigns.objects.filter(user=user).values(
-        'id', 'name', 'description', 'status', 'next_video_interval', 'created_at',
+        'id', 'task_id','name', 'description', 'status', 'next_video_interval', 'created_at',
         'product_id', 'user_id'
-    )
+    ).order_by('-created_at')
     return JsonResponse({'campaigns': list(campaigns_qs)})
 
 @csrf_exempt
@@ -1774,7 +1774,7 @@ def create_campaign(request):
         demo=demo,
         video=video,
         account = "No Account",
-        next_video_interval = ['12:00 PM', '12:00 AM'],
+        next_video_interval = ['12:00'],
         name=data.get("name", "Untitled Campaign"),
         description=data.get("description", ""),
         status="PENDING"
@@ -1874,3 +1874,27 @@ def get_campaign_by_id(request, campaign_id):
         
     except Campaigns.DoesNotExist:
         return JsonResponse({"error": "Campaign not found"}, status=404)
+    
+@csrf_exempt
+@jwt_auth_required
+def delete_campaign(request, campaign_id):
+    if request.method != "DELETE":
+        return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
+    
+    data = json.loads(request.body)
+    email = data.get('email')
+    
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+    
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+        campaign.delete()
+        return JsonResponse({"message": "Campaign deleted successfully"}, status=200)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found for this user"}, status=404)
+    
