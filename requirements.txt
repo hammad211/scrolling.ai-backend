@@ -18,3 +18,4 @@ minio==7.2.15
 opencv-python==4.11.0.86
 celery==5.5.2
 openai==0.28.0
+django_celery_beat==2.8.1
