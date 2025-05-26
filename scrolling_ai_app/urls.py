@@ -45,4 +45,5 @@ urlpatterns = [
     path('api/create-campaign/', views.create_campaign, name='create_campaign'),
     path('api/update-campaign/<int:campaign_id>/', views.update_campaign, name="update_campaign"),
     path('api/delete-campaign/<int:campaign_id>/', views.delete_campaign, name='delete_campaign'),
+    path('api/post-video/', views.post_video, name='post_video'),
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

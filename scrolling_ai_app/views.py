@@ -41,6 +41,7 @@ import traceback
 from celery import shared_task
 import re
 import openai
+from .scheduler import schedule_post
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
@@ -1842,10 +1843,18 @@ def update_campaign(request, campaign_id):
 
     if 'next_video_interval' in data:
         intervals = data['next_video_interval']
-        if isinstance(intervals, list) and all(isinstance(i, str) for i in intervals):
+        if isinstance(intervals, list) and all(isinstance(i, str) and ':' in i for i in intervals):
             campaign.next_video_interval = intervals
+            campaign.save()
+
+            for time_str in intervals:
+                try:
+                    hour, minute = map(int, time_str.split(":"))
+                    schedule_post(campaign.id, hour, minute)
+                except ValueError:
+                    return JsonResponse({"error": f"Invalid time format in '{time_str}'. Use HH:MM format."}, status=400)
         else:
-            return JsonResponse({"error": "Invalid format for next_video_interval. Must be a list of strings."}, status=400)
+            return JsonResponse({"error": "Invalid format for next_video_interval. Must be a list of time strings like ['13:00', '02:00']."}, status=400)
 
     campaign.save()
     campaign_data = model_to_dict(campaign)
@@ -1898,3 +1907,9 @@ def delete_campaign(request, campaign_id):
     except Campaigns.DoesNotExist:
         return JsonResponse({"error": "Campaign not found for this user"}, status=404)
     
+@csrf_exempt
+def post_video(request):
+    data = json.loads(request.body)
+    campaign_id = data.get("campaign_id")
+    print(f"🎯 Received post-video request for campaign {campaign_id}")
+    return JsonResponse({"status": "success", "campaign_id": campaign_id})
