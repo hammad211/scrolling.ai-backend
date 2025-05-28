@@ -448,8 +448,8 @@ def generate_image(request):
         subscription_video_count = subscription.avatars
         if subscription_video_count == 0:
             return JsonResponse({"error": "Avatars limit exceeded, please upgrade subscription!"}, status=400)
-    except User.DoesNotExist:
-        return JsonResponse({"error": "User not found"}, status=404)
+    except Subscription.DoesNotExist:
+        return JsonResponse({"error": "Subscription not found"}, status=404)
     
     response = requests.post(url, headers=headers, files=files)
 
@@ -763,7 +763,7 @@ def get_all_images(request):
 
         object_paths = [obj.object_name for obj in objects]
 
-        images = GeneratedMedia.objects.filter(file_type='image', file__in=object_paths, user=user)
+        images = GeneratedMedia.objects.filter(file_type='image', file__in=object_paths, user=user).order_by('-created_at')
 
         image_ids = [image.id for image in images]
 
