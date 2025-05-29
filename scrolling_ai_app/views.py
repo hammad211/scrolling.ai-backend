@@ -641,7 +641,7 @@ def generate_video_from_image(request):
         data = json.loads(request.body)
         prompt = data.get('prompt', '')
         email = data.get("email")
-        ratio = data.get("ratio", "1280:720")
+        ratio = data.get("ratio", "720:1280")
         model = data.get("model", "gen4_turbo")
         duration = data.get("duration", "5")
         image_id = data.get('selected_image_id', 11)
