@@ -526,13 +526,13 @@ def generate_image(request):
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
 
-    # try:
-    #     subscription = Subscription.objects.get(user_id=user.id)
-    #     subscription_video_count = subscription.avatars
-    #     if subscription_video_count == 0:
-    #         return JsonResponse({"error": "Avatars limit exceeded, please upgrade subscription!"}, status=400)
-    # except Subscription.DoesNotExist:
-    #     return JsonResponse({"error": "Subscription not found"}, status=404)
+    try:
+        subscription = Subscription.objects.get(user_id=user.id)
+        subscription_video_count = subscription.avatars
+        if subscription_video_count == 0:
+            return JsonResponse({"error": "Avatars limit exceeded, please upgrade subscription!"}, status=400)
+    except Subscription.DoesNotExist:
+        return JsonResponse({"error": "Subscription not found"}, status=404)
     
     output_url = client.run(
         "black-forest-labs/flux-1.1-pro",
@@ -576,8 +576,8 @@ def generate_image(request):
             style="",
             aspect_ratio="",
         )
-        # subscription.avatars -= 1
-        # subscription.save()
+        subscription.avatars -= 1
+        subscription.save()
         presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, object_path)
 
         return JsonResponse({
