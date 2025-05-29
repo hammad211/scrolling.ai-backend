@@ -42,6 +42,7 @@ from celery import shared_task
 import re
 import openai
 from .scheduler import schedule_post
+import replicate
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
@@ -413,6 +414,92 @@ class CancelSubscriptionView(APIView):
         except Subscription.DoesNotExist:
             return Response({"error": "Subscription record not found."}, status=status.HTTP_404_NOT_FOUND)
 
+# @csrf_exempt
+# @jwt_auth_required
+# def generate_image(request):
+#     if request.method != 'POST':
+#         return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+#     data = json.loads(request.body)
+#     prompt = data.get('prompt', 'A laptop for marketing ad')
+#     style = data.get('style', 'realistic')
+#     aspect_ratio = data.get('aspect_ratio', '1:1')
+#     email = data.get("email")
+
+#     API_TOKEN = os.getenv("API_KEY_IMAGINEART")
+#     url = "https://api.vyro.ai/v2/image/generations"
+
+#     files = {
+#         "prompt": (None, prompt),
+#         "style": (None, style),
+#         "aspect_ratio": (None, aspect_ratio)
+#     }
+
+#     headers = {
+#         "Authorization": f"Bearer {API_TOKEN}"
+#     }
+
+#     try:
+#         user = User.objects.get(email=email)
+#     except User.DoesNotExist:
+#         return JsonResponse({"error": "User not found"}, status=404)
+
+#     try:
+#         subscription = Subscription.objects.get(user_id=user.id)
+#         subscription_video_count = subscription.avatars
+#         if subscription_video_count == 0:
+#             return JsonResponse({"error": "Avatars limit exceeded, please upgrade subscription!"}, status=400)
+#     except Subscription.DoesNotExist:
+#         return JsonResponse({"error": "Subscription not found"}, status=404)
+    
+#     response = requests.post(url, headers=headers, files=files)
+
+#     if response.status_code == 200:
+#         image_bytes = response.content
+#         file_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.jpg"
+#         object_path = f"images/{user.id}/{file_name}"
+
+#         minio_client = Minio(
+#             ENDPOINT_HETZNER,
+#             access_key=ACCESS_KEY_HETZNER,
+#             secret_key=SECRET_KEY_HETZNER,
+#             secure=True
+#         )
+
+#         found = minio_client.bucket_exists(BUCKET_HETZNER)
+#         if not found:
+#             minio_client.make_bucket(BUCKET_HETZNER)
+
+#         minio_client.put_object(
+#             BUCKET_HETZNER,
+#             object_path,
+#             data=BytesIO(image_bytes),
+#             length=len(image_bytes),
+#             content_type='image/jpeg'
+#         )
+
+#         media = GeneratedMedia.objects.create(
+#             user=user,
+#             file_type='image',
+#             file=object_path,
+#             prompt=prompt,
+#             style=style,
+#             aspect_ratio=aspect_ratio,
+#         )
+#         subscription.avatars -= 1
+#         subscription.save()
+#         presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, object_path)
+
+#         return JsonResponse({
+#             "message": "Image generated and uploaded",
+#             "image_url": presigned_url
+#         })
+
+#     return JsonResponse({
+#         "error": "Failed to generate image",
+#         "details": response.text
+#     }, status=response.status_code)
+
 @csrf_exempt
 @jwt_auth_required
 def generate_image(request):
@@ -420,39 +507,43 @@ def generate_image(request):
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
 
     data = json.loads(request.body)
-    prompt = data.get('prompt', 'A laptop for marketing ad')
-    style = data.get('style', 'realistic')
-    aspect_ratio = data.get('aspect_ratio', '1:1')
+    prompt = data.get('prompt', 'American girl on miami beach.')
+    # style = data.get('style', 'realistic')
+    # aspect_ratio = data.get('aspect_ratio', '1:1')
     email = data.get("email")
 
-    API_TOKEN = os.getenv("API_KEY_IMAGINEART")
+    API_TOKEN = os.getenv("REPLICATE_API_KEY")
     url = "https://api.vyro.ai/v2/image/generations"
 
     files = {
-        "prompt": (None, prompt),
-        "style": (None, style),
-        "aspect_ratio": (None, aspect_ratio)
+        "prompt": prompt
     }
-
-    headers = {
-        "Authorization": f"Bearer {API_TOKEN}"
-    }
+    
+    client = replicate.Client(api_token=API_TOKEN)
 
     try:
         user = User.objects.get(email=email)
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
 
-    try:
-        subscription = Subscription.objects.get(user_id=user.id)
-        subscription_video_count = subscription.avatars
-        if subscription_video_count == 0:
-            return JsonResponse({"error": "Avatars limit exceeded, please upgrade subscription!"}, status=400)
-    except Subscription.DoesNotExist:
-        return JsonResponse({"error": "Subscription not found"}, status=404)
+    # try:
+    #     subscription = Subscription.objects.get(user_id=user.id)
+    #     subscription_video_count = subscription.avatars
+    #     if subscription_video_count == 0:
+    #         return JsonResponse({"error": "Avatars limit exceeded, please upgrade subscription!"}, status=400)
+    # except Subscription.DoesNotExist:
+    #     return JsonResponse({"error": "Subscription not found"}, status=404)
     
-    response = requests.post(url, headers=headers, files=files)
-
+    output_url = client.run(
+        "black-forest-labs/flux-1.1-pro",
+        input=files
+    )
+    if isinstance(output_url, list):
+        image_url = output_url[0]
+    else:
+        image_url = output_url
+    
+    response = requests.get(image_url)
     if response.status_code == 200:
         image_bytes = response.content
         file_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.jpg"
@@ -482,11 +573,11 @@ def generate_image(request):
             file_type='image',
             file=object_path,
             prompt=prompt,
-            style=style,
-            aspect_ratio=aspect_ratio,
+            style="",
+            aspect_ratio="",
         )
-        subscription.avatars -= 1
-        subscription.save()
+        # subscription.avatars -= 1
+        # subscription.save()
         presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, object_path)
 
         return JsonResponse({
