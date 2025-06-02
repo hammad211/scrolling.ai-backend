@@ -516,7 +516,8 @@ def generate_image(request):
     url = "https://api.vyro.ai/v2/image/generations"
 
     files = {
-        "prompt": prompt
+        "prompt": prompt,
+        "aspect_ratio": "9:16"
     }
     
     client = replicate.Client(api_token=API_TOKEN)
