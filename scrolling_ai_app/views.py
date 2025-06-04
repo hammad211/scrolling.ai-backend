@@ -1126,6 +1126,51 @@ def get_all_avatars_by_id(request):
     
 @csrf_exempt
 @jwt_auth_required
+def get_all_ugc(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+
+        if not email:
+            return JsonResponse({"error": "Email is required"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+
+        avatars = GeneratedMedia.objects.filter(
+            user=user,
+            file_type="video",
+            image_id__isnull=False
+        )
+        avatar_list = []
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+        for avatar in avatars:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
+                avatar_list.append({
+                    "id": avatar.id,
+                    "url": presigned_url
+                })
+            except Exception as e:
+                continue
+
+        return JsonResponse({"avatars": avatar_list}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+    
+@csrf_exempt
+@jwt_auth_required
 def upload_avatars(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
@@ -1332,7 +1377,7 @@ def check_campaign_video_status(request, task_id):
         return JsonResponse({"error": "Campaign not found"}, status=404)
 
 @shared_task(bind=True)
-def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, found_demo):
+def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, found_demo, alignment):
     try:
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
         user = User.objects.get(id=user_id)
@@ -1353,7 +1398,8 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
         download_video(avatar_url, avatar_video_raw)
 
         if hook and avatar_url:
-            add_multiline_text_to_video(avatar_video_raw, avatar_video_with_text, hook, font_scale=1)
+            print("Alignment:", alignment)
+            add_multiline_text_to_video(avatar_video_raw, avatar_video_with_text, hook, alignment, font_scale=1)
         else:
             shutil.rmtree(user_dir)
             media.status = "FAILED"
@@ -1482,6 +1528,7 @@ def create_ad_video(request):
     hook = data.get("hook")
     avatar_url = data.get("avatar_url")
     demo_url = data.get("demo_url")
+    alignment = data.get("alignment")
     found_demo = demo_url != ""
 
     if not email:
@@ -1516,7 +1563,7 @@ def create_ad_video(request):
         status="PENDING"
     )
 
-    task = process_ad_video_task.delay(media.id, user.id, hook, avatar_url, demo_url, found_demo)
+    task = process_ad_video_task.delay(media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment)
     media.task_id = task.id
     media.save()
 

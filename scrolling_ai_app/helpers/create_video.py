@@ -5,7 +5,7 @@ import subprocess
 import os
 import shutil
 
-def add_multiline_text_to_video(input_path, output_path, hook,font_scale=1, color=(255, 255, 255), line_spacing=10):
+def add_multiline_text_to_video(input_path, output_path, hook, alignment, font_scale=1, color=(255, 255, 255), line_spacing=10):
     print(f"Adding text to video: {input_path}")
     text = '\n'.join(textwrap.wrap(hook, width=37, break_long_words=False, break_on_hyphens=False))
 
@@ -21,8 +21,16 @@ def add_multiline_text_to_video(input_path, output_path, hook,font_scale=1, colo
     font = cv2.FONT_HERSHEY_SIMPLEX
     thickness = 2
 
-    total_text_height = sum(cv2.getTextSize(line, font, font_scale, thickness)[0][1] + line_spacing for line in lines)
-    y0 = (h - total_text_height) // 2
+    total_text_height = sum(cv2.getTextSize(line, font, font_scale, thickness)[0][1] + line_spacing for line in lines) - line_spacing
+
+    margin = 100
+
+    if alignment == 'top':
+        y0 = margin
+    elif alignment == 'bottom':
+        y0 = h - total_text_height - margin
+    else:  # middle or default
+        y0 = (h - total_text_height) // 2
 
     while cap.isOpened():
         ret, frame = cap.read()
