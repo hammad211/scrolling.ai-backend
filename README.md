@@ -1,6 +1,6 @@
-# Stripe Subscription API with Django
+# 📸 Scrolling.ai – UGC Content Creator & TikTok Scheduler
 
-This project provides an API for managing user subscriptions using Stripe and Django REST Framework.
+Scrolling.ai is a powerful AI-driven UGC (User Generated Content) platform designed to help creators and marketers generate video ads, AI avatars, viral hooks, and campaign content at scale. It supports TikTok scheduling, product promotion, and end-to-end campaign management.
 
 ## Features
 
@@ -28,6 +28,14 @@ This project provides an API for managing user subscriptions using Stripe and Dj
 - Upload demo videos
 - Create ad video
 - Check ad video generation status
+- Use default avatars
+- Import own avatars
+- Use avatars to generate videos
+- Create campaigns
+- Delete campaigns
+- Connect Tiktok Account
+- Scheduled posts of videos on tiktok
+- Generate hooks+demo videos
 
 
 ## Tech Stack
@@ -78,6 +86,8 @@ ENDPOINT_HETZNER=
 ACCESS_KEY_HETZNER=
 SECRET_KEY_HETZNER=
 BUCKET_HETZNER=
+OPENAI_API_KEY=
+REPLICATE_API_KEY= 
 ```
 
 ## Configure stripe webhooks on stripe dashboard
@@ -86,3 +96,6 @@ Add following events in the webhooks:
 - checkout.session.completed
 - customer.created
 - customer.subscription.updated
+
+# Production Url 
+https://scrolling.ai
