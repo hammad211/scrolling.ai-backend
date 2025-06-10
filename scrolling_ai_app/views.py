@@ -1399,7 +1399,7 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
 
         if hook and avatar_url:
             print("Alignment:", alignment)
-            add_multiline_text_to_video(avatar_video_raw, avatar_video_with_text, hook, alignment, font_scale=1)
+            add_multiline_text_to_video(avatar_video_raw, avatar_video_with_text, hook, alignment)
         else:
             shutil.rmtree(user_dir)
             media.status = "FAILED"
