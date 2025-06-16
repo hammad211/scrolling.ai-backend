@@ -136,11 +136,11 @@ class Campaigns(models.Model):
     
 class UserTikTokAccounts(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_accounts', null=True, blank=True)
-    account = models.CharField(max_length=100)
-    access_token = models.TextField()
-    refresh_token = models.TextField()
-    username = models.TextField()
-    avatar_url = models.TextField()
+    account = models.CharField(max_length=100, null=True, blank=True)
+    access_token = models.TextField(null=True, blank=True)
+    refresh_token = models.TextField( null=True, blank=True)
+    username = models.TextField( null=True, blank=True)
+    avatar_url = models.TextField( null=True, blank=True)
 # class UserMediaMapping(models.Model):
 #     user =  models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_references')
 #     image = models.ForeignKey('GeneratedMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='image_references')
