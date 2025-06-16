@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns
+from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts
 from django.core.files import File
 from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
@@ -2048,7 +2048,125 @@ def delete_campaign(request, campaign_id):
     
 @csrf_exempt
 def post_video(request):
-    data = json.loads(request.body)
-    campaign_id = data.get("campaign_id")
-    print(f"🎯 Received post-video request for campaign {campaign_id}")
-    return JsonResponse({"status": "success", "campaign_id": campaign_id})
+    ACCESS_TOKEN= 'act.y1N22NQyQ8eWeYNArXK2EmnpwqyAunFxadBjtBYTzpfFNMC5Kxt7d23AkmVi!5891.va'
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+    
+    email = data.get('email')
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    try:
+        video = GeneratedMedia.objects.get(id=data['video_id'])
+    except GeneratedMedia.DoesNotExist:
+        return JsonResponse({"error": "Video not found"}, status=404)
+
+    # Setup local path
+    user_folder = os.path.join(settings.MEDIA_ROOT, str(user.id), "video")
+    os.makedirs(user_folder, exist_ok=True)
+    local_video_path = os.path.join(user_folder, os.path.basename(video.file))
+
+    # Download video from Hetzner (MinIO)
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+
+    try:
+        client.fget_object(BUCKET_HETZNER, video.file, local_video_path)
+        print("✅ Video downloaded successfully.")
+    except Exception as e:
+        return JsonResponse({"error": f"Failed to download video: {str(e)}"}, status=500)
+
+    # Calculate video size
+    video_size = os.path.getsize(local_video_path)
+    chunk_size = video_size
+    total_chunk_count = 1
+
+    # TikTok publish init
+    url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+    headers = {
+        "Authorization": f"Bearer {ACCESS_TOKEN}",
+        "Content-Type": "application/json"
+    }
+    payload = {
+        "post_info": {
+            "title": "this will be a funny #cat video on your @tiktok #fyp",
+            "privacy_level": "SELF_ONLY",
+            "disable_duet": False,
+            "disable_comment": True,
+            "disable_stitch": False,
+            "video_cover_timestamp_ms": 1000
+        },
+        "source_info": {
+            "source": "FILE_UPLOAD",
+            "video_size": video_size,
+            "chunk_size": chunk_size,
+            "total_chunk_count": total_chunk_count
+        }
+    }
+
+    response = requests.post(url, headers=headers, json=payload)
+    if response.ok:
+        print("✅ Video publish initiated.")
+        print(json.dumps(response.json(), indent=2))
+        result = response.json()
+    else:
+        print("❌ Failed to publish video.")
+        print(response.status_code)
+        print(response.text)
+        result = {
+            "error": "Failed to publish video.",
+            "status_code": response.status_code,
+            "details": response.text
+        }
+
+    shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+
+    return JsonResponse(result, status=200 if response.ok else 500)
+
+@csrf_exempt
+def add_accounts(request):
+    try:
+        data = json.loads(request.body)
+        print("Data: ", data)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    email = data.get('email')
+    access_token = data.get('access_token')
+    refresh_token = data.get('refresh_token')
+    username = data.get('username')
+    account = data.get('account')
+    avatar_url = data.get('avatar_url')
+
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    try:
+        UserTikTokAccounts.objects.create(
+            user=user,
+            access_token=access_token,
+            refresh_token=refresh_token,
+            username=username,
+            avatar_url=avatar_url,
+            account=account
+        )
+        return JsonResponse({"message": "Account added successfully"}, status=201)
+    except Exception as e:
+        print("Error creating UserAccounts:", str(e))
+        return JsonResponse({"error": "Failed to add account", "details": str(e)}, status=500)

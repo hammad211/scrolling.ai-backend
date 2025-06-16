@@ -133,6 +133,14 @@ class Campaigns(models.Model):
 
     def get_intervals(self):
         return json.loads(self.next_video_interval or "[]")
+    
+class UserTikTokAccounts(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_accounts', null=True, blank=True)
+    account = models.CharField(max_length=100)
+    access_token = models.TextField()
+    refresh_token = models.TextField()
+    username = models.TextField()
+    avatar_url = models.TextField()
 # class UserMediaMapping(models.Model):
 #     user =  models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_references')
 #     image = models.ForeignKey('GeneratedMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='image_references')
