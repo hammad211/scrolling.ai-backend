@@ -47,4 +47,5 @@ urlpatterns = [
     path('api/delete-campaign/<int:campaign_id>/', views.delete_campaign, name='delete_campaign'),
     path('api/post-video/', views.post_video, name='post_video'),
     path('api/get-all-ugc/', views.get_all_ugc, name='get-all-ugc'),
+    path('api/add-account/', views.add_accounts, name='add_accounts'),
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
