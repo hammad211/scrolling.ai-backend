@@ -2048,13 +2048,14 @@ def delete_campaign(request, campaign_id):
     
 @csrf_exempt
 def post_video(request):
-    ACCESS_TOKEN= 'act.y1N22NQyQ8eWeYNArXK2EmnpwqyAunFxadBjtBYTzpfFNMC5Kxt7d23AkmVi!5891.va'
+    #ACCESS_TOKEN= 'act.Ow1cpdat6iOIxY6cBgKxKYKHqiaLOIE2VKHQ02gN3pevWjgqORdkDAD1exDH!5896.va'
     try:
         data = json.loads(request.body)
     except json.JSONDecodeError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     
     email = data.get('email')
+    caption = data.get('caption')
     if not email:
         return JsonResponse({"error": "Email not found"}, status=400)
     
@@ -2068,6 +2069,12 @@ def post_video(request):
     except GeneratedMedia.DoesNotExist:
         return JsonResponse({"error": "Video not found"}, status=404)
 
+    try:
+        account = UserTikTokAccounts.objects.filter(user=user).first()
+    except UserTikTokAccounts.DoesNotExist:
+        return JsonResponse({"error": "No Tiktok account found"}, status=404)
+    
+    ACCESS_TOKEN = account.access_token
     # Setup local path
     user_folder = os.path.join(settings.MEDIA_ROOT, str(user.id), "video")
     os.makedirs(user_folder, exist_ok=True)
@@ -2100,7 +2107,7 @@ def post_video(request):
     }
     payload = {
         "post_info": {
-            "title": "this will be a funny #cat video on your @tiktok #fyp",
+            "title": caption if caption else "#testing",
             "privacy_level": "SELF_ONLY",
             "disable_duet": False,
             "disable_comment": True,
@@ -2120,6 +2127,27 @@ def post_video(request):
         print("✅ Video publish initiated.")
         print(json.dumps(response.json(), indent=2))
         result = response.json()
+        # === Get video file size ===
+        video_size = os.path.getsize(local_video_path)
+
+        # === Prepare headers ===
+        headers = {
+            "Content-Range": f"bytes 0-{video_size - 1}/{video_size}",
+            "Content-Length": str(video_size),
+            "Content-Type": "video/mp4"
+        }
+
+        # === Read binary data and upload ===
+        with open(local_video_path, "rb") as f:
+            print(f"📤 Uploading {local_video_path} to TikTok ({video_size} bytes)...")
+            response = requests.put(result['data']['upload_url'], headers=headers, data=f)
+
+        if response.ok:
+            print("✅ Upload successful!")
+        else:
+            print("❌ Upload failed")
+            print(f"Status Code: {response.status_code}")
+            print(response.text or response.content or response.reason)
     else:
         print("❌ Failed to publish video.")
         print(response.status_code)
@@ -2170,3 +2198,38 @@ def add_accounts(request):
     except Exception as e:
         print("Error creating UserAccounts:", str(e))
         return JsonResponse({"error": "Failed to add account", "details": str(e)}, status=500)
+    
+@csrf_exempt
+def get_all_accounts(request):
+    try:
+        data = json.loads(request.body)
+        print("Data: ", data)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    email = data.get('email')
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    # Fetch all TikTok accounts for this user
+    accounts = UserTikTokAccounts.objects.filter(user=user)
+
+    # Serialize the accounts
+    accounts_data = [
+        {
+            "id": acc.id,
+            "username": acc.username,
+            "avatar_url": acc.avatar_url,
+            "access_token": acc.access_token,
+            "refresh_token": acc.refresh_token,
+            "account": acc.account,
+        }
+        for acc in accounts
+    ]
+
+    return JsonResponse({"accounts": accounts_data}, status=200)
