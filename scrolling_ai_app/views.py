@@ -2048,7 +2048,6 @@ def delete_campaign(request, campaign_id):
     
 @csrf_exempt
 def post_video(request):
-    #ACCESS_TOKEN= 'act.Ow1cpdat6iOIxY6cBgKxKYKHqiaLOIE2VKHQ02gN3pevWjgqORdkDAD1exDH!5896.va'
     try:
         data = json.loads(request.body)
     except json.JSONDecodeError:
@@ -2078,13 +2077,12 @@ def post_video(request):
             return JsonResponse({"error": "Video not found"}, status=404)
         video_url = video.file
 
-    # try:
-    #     account = UserTikTokAccounts.objects.filter(user=user).first()
-    # except UserTikTokAccounts.DoesNotExist:
-    #     return JsonResponse({"error": "No Tiktok account found"}, status=404)
+    try:
+        account = UserTikTokAccounts.objects.filter(user=user).first()
+    except UserTikTokAccounts.DoesNotExist:
+        return JsonResponse({"error": "No Tiktok account found"}, status=404)
     
-    #ACCESS_TOKEN = account.access_token
-    ACCESS_TOKEN= "act.Ow1cpdat6iOIxY6cBgKxKYKHqiaLOIE2VKHQ02gN3pevWjgqORdkDAD1exDH!5896.va"
+    ACCESS_TOKEN = account.access_token
     # Setup local path
     user_folder = os.path.join(settings.MEDIA_ROOT, str(user_id), "video")
     os.makedirs(user_folder, exist_ok=True)
