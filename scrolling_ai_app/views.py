@@ -2086,7 +2086,7 @@ def post_video(request):
     #ACCESS_TOKEN = account.access_token
     ACCESS_TOKEN= "act.Ow1cpdat6iOIxY6cBgKxKYKHqiaLOIE2VKHQ02gN3pevWjgqORdkDAD1exDH!5896.va"
     # Setup local path
-    user_folder = os.path.join(settings.MEDIA_ROOT, str(user.id), "video")
+    user_folder = os.path.join(settings.MEDIA_ROOT, str(user_id), "video")
     os.makedirs(user_folder, exist_ok=True)
     local_video_path = os.path.join(user_folder, os.path.basename(video_url))
 
