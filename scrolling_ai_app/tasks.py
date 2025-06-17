@@ -31,7 +31,8 @@ def post_video_task():
                 'next_video_interval': campaign.next_video_interval,
             }
         }
-
+        print("Payload")
+        print(payload)
         try:
             print(f"📦 Sending POST for campaign {campaign.id} at {current_time}")
             response = requests.post(url, json=payload)
