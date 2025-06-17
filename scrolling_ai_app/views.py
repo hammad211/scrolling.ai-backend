@@ -2057,7 +2057,8 @@ def post_video(request):
     email = data.get('email')
     caption = data.get('caption')
     user_id = data.get('user_id')
-    video_id = data.get('video_id')
+    video_id = data.get('video_id', None)
+    video_url = data.get('video_url', None)
     if not email:
         if user_id:
             try:
@@ -2070,10 +2071,12 @@ def post_video(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
 
-    try:
-        video = GeneratedMedia.objects.get(id=video_id)
-    except GeneratedMedia.DoesNotExist:
-        return JsonResponse({"error": "Video not found"}, status=404)
+    if video_id:
+        try:
+            video = GeneratedMedia.objects.get(id=video_id)
+        except GeneratedMedia.DoesNotExist:
+            return JsonResponse({"error": "Video not found"}, status=404)
+        video_url = video.file
 
     try:
         account = UserTikTokAccounts.objects.filter(user=user).first()
@@ -2084,7 +2087,7 @@ def post_video(request):
     # Setup local path
     user_folder = os.path.join(settings.MEDIA_ROOT, str(user.id), "video")
     os.makedirs(user_folder, exist_ok=True)
-    local_video_path = os.path.join(user_folder, os.path.basename(video.file))
+    local_video_path = os.path.join(user_folder, os.path.basename(video_url))
 
     # Download video from Hetzner (MinIO)
     client = Minio(
@@ -2095,7 +2098,7 @@ def post_video(request):
     )
 
     try:
-        client.fget_object(BUCKET_HETZNER, video.file, local_video_path)
+        client.fget_object(BUCKET_HETZNER, video_url, local_video_path)
         print("✅ Video downloaded successfully.")
     except Exception as e:
         return JsonResponse({"error": f"Failed to download video: {str(e)}"}, status=500)

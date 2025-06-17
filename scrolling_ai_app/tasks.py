@@ -27,7 +27,7 @@ def post_video_task():
         payload = {
             "data": {
                 'user_id': campaign.user_id,
-                'video_id': campaign.video_id,
+                'video_url': campaign.file,
                 'next_video_interval': campaign.next_video_interval,
             }
         }
