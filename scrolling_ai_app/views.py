@@ -2083,7 +2083,8 @@ def post_video(request):
     except UserTikTokAccounts.DoesNotExist:
         return JsonResponse({"error": "No Tiktok account found"}, status=404)
     
-    ACCESS_TOKEN = account.access_token
+    #ACCESS_TOKEN = account.access_token
+    ACCESS_TOKEN= "act.Ow1cpdat6iOIxY6cBgKxKYKHqiaLOIE2VKHQ02gN3pevWjgqORdkDAD1exDH!5896.va"
     # Setup local path
     user_folder = os.path.join(settings.MEDIA_ROOT, str(user.id), "video")
     os.makedirs(user_folder, exist_ok=True)
