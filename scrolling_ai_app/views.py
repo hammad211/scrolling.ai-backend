@@ -2078,10 +2078,10 @@ def post_video(request):
             return JsonResponse({"error": "Video not found"}, status=404)
         video_url = video.file
 
-    try:
-        account = UserTikTokAccounts.objects.filter(user=user).first()
-    except UserTikTokAccounts.DoesNotExist:
-        return JsonResponse({"error": "No Tiktok account found"}, status=404)
+    # try:
+    #     account = UserTikTokAccounts.objects.filter(user=user).first()
+    # except UserTikTokAccounts.DoesNotExist:
+    #     return JsonResponse({"error": "No Tiktok account found"}, status=404)
     
     #ACCESS_TOKEN = account.access_token
     ACCESS_TOKEN= "act.Ow1cpdat6iOIxY6cBgKxKYKHqiaLOIE2VKHQ02gN3pevWjgqORdkDAD1exDH!5896.va"
