@@ -2057,6 +2057,7 @@ def post_video(request):
     email = data.get('email')
     caption = data.get('caption')
     user_id = data.get('user_id')
+    video_id = data.get('video_id')
     if not email:
         if user_id:
             try:
@@ -2070,7 +2071,7 @@ def post_video(request):
             return JsonResponse({"error": "User not found"}, status=404)
 
     try:
-        video = GeneratedMedia.objects.get(id=data['video_id'])
+        video = GeneratedMedia.objects.get(id=video_id)
     except GeneratedMedia.DoesNotExist:
         return JsonResponse({"error": "Video not found"}, status=404)
 
