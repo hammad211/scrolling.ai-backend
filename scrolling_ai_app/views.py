@@ -2057,12 +2057,18 @@ def post_video(request):
     email = data.get('email')
     caption = data.get('caption')
     if not email:
-        return JsonResponse({"error": "Email not found"}, status=400)
-    
-    try:
-        user = User.objects.get(email=email)
-    except User.DoesNotExist:
-        return JsonResponse({"error": "User not found"}, status=404)
+        if not data['user_id']:
+            return JsonResponse({"error": "User id not found"}, status=400)
+        else:
+            try:
+                user = User.objects.get(id=data['user_id'])
+            except User.DoesNotExist:
+                return JsonResponse({"error": "User not found"}, status=404)
+    else:
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
 
     try:
         video = GeneratedMedia.objects.get(id=data['video_id'])
