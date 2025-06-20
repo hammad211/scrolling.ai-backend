@@ -2175,17 +2175,11 @@ def post_video(request):
 def add_accounts(request):
     try:
         data = json.loads(request.body)
-        print("Data: ", data)
+        print("Data:", data)
     except json.JSONDecodeError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
 
     email = data.get('email')
-    access_token = data.get('access_token')
-    refresh_token = data.get('refresh_token')
-    username = data.get('username')
-    account = data.get('account')
-    avatar_url = data.get('avatar_url')
-
     if not email:
         return JsonResponse({"error": "Email not found"}, status=400)
 
@@ -2195,18 +2189,22 @@ def add_accounts(request):
         return JsonResponse({"error": "User not found"}, status=404)
 
     try:
-        UserTikTokAccounts.objects.create(
+        account_data = {
+            'access_token': data.get('access_token'),
+            'refresh_token': data.get('refresh_token'),
+            'avatar_url': data.get('avatar_url'),
+            'account': data.get('account'),
+        }
+
+        _, created = UserTikTokAccounts.objects.update_or_create(
             user=user,
-            access_token=access_token,
-            refresh_token=refresh_token,
-            username=username,
-            avatar_url=avatar_url,
-            account=account
+            username=data.get('username'),
+            defaults=account_data
         )
-        return JsonResponse({"message": "Account added successfully"}, status=201)
+
+        return JsonResponse({"message": "Account created successfully" if created else "Account updated successfully"}, status=200)
     except Exception as e:
-        print("Error creating UserAccounts:", str(e))
-        return JsonResponse({"error": "Failed to add account", "details": str(e)}, status=500)
+        return JsonResponse({"error": "Failed to add/update account", "details": str(e)}, status=500)
     
 @csrf_exempt
 def get_all_accounts(request):
