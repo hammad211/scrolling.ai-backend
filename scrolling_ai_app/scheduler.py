@@ -6,6 +6,6 @@ def schedule_post(campaign_id, hour, minute):
     PeriodicTask.objects.create(
         crontab=schedule,
         name=f"Post video for campaign {campaign_id} at {hour}:{minute}",
-        task="your_app.tasks.post_video",
+        task="scrolling_ai_app.tasks.post_video",
         args=json.dumps([campaign_id])
     )

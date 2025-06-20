@@ -2078,11 +2078,12 @@ def post_video(request):
         video_url = video.file
 
     try:
-        account = UserTikTokAccounts.objects.filter(user=user).first()
+        account = UserTikTokAccounts.objects.filter(user=user).last()
     except UserTikTokAccounts.DoesNotExist:
         return JsonResponse({"error": "No Tiktok account found"}, status=404)
     
     ACCESS_TOKEN = account.access_token
+    print("VIdeo Url", video_url)
     # Setup local path
     user_folder = os.path.join(settings.MEDIA_ROOT, str(user_id), "video")
     os.makedirs(user_folder, exist_ok=True)
@@ -2147,17 +2148,17 @@ def post_video(request):
 
         # === Read binary data and upload ===
         with open(local_video_path, "rb") as f:
-            print(f"📤 Uploading {local_video_path} to TikTok ({video_size} bytes)...")
+            print(f"Uploading {local_video_path} to TikTok ({video_size} bytes)...")
             response = requests.put(result['data']['upload_url'], headers=headers, data=f)
 
         if response.ok:
-            print("✅ Upload successful!")
+            print("Upload successful!")
         else:
-            print("❌ Upload failed")
+            print("Upload failed")
             print(f"Status Code: {response.status_code}")
             print(response.text or response.content or response.reason)
     else:
-        print("❌ Failed to publish video.")
+        print("Failed to publish video.")
         print(response.status_code)
         print(response.text)
         result = {
@@ -2241,3 +2242,31 @@ def get_all_accounts(request):
     ]
 
     return JsonResponse({"accounts": accounts_data}, status=200)
+
+
+@csrf_exempt
+def update_selected_account(request):
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+        account_id = data.get('tiktok_account_id')
+
+        if not email or not account_id:
+            return JsonResponse({"error": "Missing email or TikTok account"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        try:
+            account = UserTikTokAccounts.objects.get(id=account_id, user=user)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "TikTok Account not found"}, status=404)
+        
+        user.selected_tiktok_account = account
+        user.save()
+        return JsonResponse({"message": "TikTok account changed successfully"}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
