@@ -28,6 +28,7 @@ def post_video_task():
             'user_id': campaign.user_id,
             'video_url': campaign.file,
             'next_video_interval': campaign.next_video_interval,
+            'caption': campaign.description
         }
         try:
             print(f"Sending POST for campaign {campaign.id} at {current_time}")
