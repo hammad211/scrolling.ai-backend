@@ -62,6 +62,8 @@ python3 manage.py migrate
 python3 manage.py load_pricing_plans
 python3 manage.py runserver
 celery -A scrolling_ai worker -l info
+python manage.py create_periodic_tasks
+celery -A scrolling_ai beat --loglevel=info
 ```
 ## Setup env 
 

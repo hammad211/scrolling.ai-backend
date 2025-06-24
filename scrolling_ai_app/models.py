@@ -32,6 +32,14 @@ class User(models.Model):
     is_active = models.BooleanField(default=True)
     date_joined = models.DateTimeField(default=timezone.now)
 
+    selected_account = models.ForeignKey(
+        'UserTikTokAccounts',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='selected_by_user'
+    )
+
     def __str__(self):
         return self.username
     

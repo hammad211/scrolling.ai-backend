@@ -1,5 +1,10 @@
-venv
+
+venv/
 .env
-media
-__pycache__
-/__pycache__
+media/
+*.pyc
+*.pyo
+*.pyd
+__pycache__/
+*/__pycache__/
+django_app.log
