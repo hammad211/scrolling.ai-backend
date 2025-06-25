@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts
+from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory
 from django.core.files import File
 from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
@@ -2076,6 +2076,12 @@ def post_video(request):
         except GeneratedMedia.DoesNotExist:
             return JsonResponse({"error": "Video not found"}, status=404)
         video_url = video.file
+    else:
+        try:
+            video_url_id = Campaigns.objects.get(file=video_url)
+            video_id = video_url_id.video_id
+        except GeneratedMedia.DoesNotExist:
+            return JsonResponse({"error": "Video id not found"}, status=404)
 
     try:
         account = UserTikTokAccounts.objects.filter(user=user).last()
@@ -2084,6 +2090,9 @@ def post_video(request):
     
     ACCESS_TOKEN = account.access_token
     print("VIdeo Url", video_url)
+    print("Video ID:",video_id )
+    print("Email:", email)
+    print("User:", user.id)
     # Setup local path
     user_folder = os.path.join(settings.MEDIA_ROOT, str(user_id), "video")
     os.makedirs(user_folder, exist_ok=True)
@@ -2158,6 +2167,10 @@ def post_video(request):
             print(f"Status Code: {response.status_code}")
             print(response.text or response.content or response.reason)
     else:
+        TikTokUploadHistory.objects.create(
+            user_id=user.id,
+            video_id=video_id
+        )
         print("Failed to publish video.")
         print(response.status_code)
         print(response.text)

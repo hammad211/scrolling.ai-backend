@@ -149,6 +149,13 @@ class UserTikTokAccounts(models.Model):
     refresh_token = models.TextField( null=True, blank=True)
     username = models.TextField( null=True, blank=True)
     avatar_url = models.TextField( null=True, blank=True)
+
+class TikTokUploadHistory(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    video_id = models.CharField(max_length=255, null=True, blank=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+
 # class UserMediaMapping(models.Model):
 #     user =  models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_references')
 #     image = models.ForeignKey('GeneratedMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='image_references')
