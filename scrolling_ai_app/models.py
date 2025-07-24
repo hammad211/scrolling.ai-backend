@@ -103,6 +103,14 @@ class DemoVideos(models.Model):
     file = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 
+class UploadedVideos(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='uploaded_videos')
+    file = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Uploaded video for {self.user.email} - {self.created_at.strftime('%Y-%m-%d %H:%M:%S')}"
+
 class Avatars(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='avatars', null=True, blank=True)
     file = models.TextField()

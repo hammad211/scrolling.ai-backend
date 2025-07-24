@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory
+from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos
 from django.core.files import File
 from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
@@ -1331,6 +1331,150 @@ def upload_demos(request):
     return JsonResponse({
         "message": "Demo Video uploaded successfully"
     }, status=201)
+
+@csrf_exempt
+@jwt_auth_required
+def get_all_uploaded_videos_by_id(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+        latest = data.get("latest")
+
+        if not email:
+            return JsonResponse({"error": "Email is required"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        if latest is True:
+            uploaded_videos = UploadedVideos.objects.filter(user=user).order_by('-created_at')[:6]
+        else:
+            uploaded_videos = UploadedVideos.objects.filter(user=user).order_by('-created_at')
+        uploaded_videos_list = []
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+        for uploaded_video in uploaded_videos:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, uploaded_video.file)
+                uploaded_videos_list.append({
+                    "id": uploaded_video.id,
+                    "url": presigned_url
+                })
+            except Exception as e:
+                continue
+
+        return JsonResponse({"uploaded_videos": uploaded_videos_list}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+    
+@csrf_exempt
+@jwt_auth_required
+def upload_uploaded_videos(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    email = request.POST.get("email", None)
+    file = request.FILES.get("file")
+
+    mime_type, _ = mimetypes.guess_type(file.name)
+    if not mime_type or not mime_type.startswith('video'):
+        return JsonResponse({"error": "Only video files are allowed"}, status=400)
+    
+    if email:
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+    else:
+        return JsonResponse({"error": "Email not found"}, status=404)
+
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+
+    timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{file.name}"
+    object_name = f"uploaded_videos/{user.id}/{timestamped_name}"
+
+    with NamedTemporaryFile(delete=False) as temp_file:
+        for chunk in file.chunks():
+            temp_file.write(chunk)
+        temp_file_path = temp_file.name
+
+    try:
+        if not client.bucket_exists(BUCKET_HETZNER):
+            return JsonResponse({"error": f"Bucket '{BUCKET_HETZNER}' does not exist."}, status=500)
+    except S3Error as e:
+        return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
+
+    try:
+        client.fput_object(BUCKET_HETZNER, object_name, temp_file_path)
+    except S3Error as e:
+        os.remove(temp_file_path)
+        return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
+
+    os.remove(temp_file_path)
+
+    UploadedVideos.objects.create(
+        user=user,
+        file=object_name
+    )
+
+    return JsonResponse({
+        "message": "Uploaded Video uploaded successfully"
+    }, status=201)
+
+@csrf_exempt
+@jwt_auth_required
+def delete_uploaded_video(request, uploaded_video_id):
+    if request.method != 'DELETE':
+        return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
+
+    data = json.loads(request.body)
+    email = data.get('email')
+    
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+    
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    try:
+        uploaded_video = UploadedVideos.objects.get(id=uploaded_video_id, user=user)
+    except UploadedVideos.DoesNotExist:
+        return JsonResponse({"error": "Uploaded video not found"}, status=404)
+
+    # Delete file from MinIO
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+    
+    try:
+        client.remove_object(BUCKET_HETZNER, uploaded_video.file)
+    except S3Error as e:
+        return JsonResponse({"error": f"Error deleting file from storage: {str(e)}"}, status=500)
+
+    # Delete database record
+    uploaded_video.delete()
+    
+    return JsonResponse({"message": "Uploaded video deleted successfully"}, status=200)
 
 @csrf_exempt
 @jwt_auth_required
