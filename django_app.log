@@ -1,1 +1,65 @@
 ERROR 2025-07-24 17:42:47,376 log Internal Server Error: /api/get-all-uploaded-videos-by-id/
+ERROR 2025-07-25 09:51:57,569 log Internal Server Error: /api/generate-video-from-image/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 656, in generate_video_from_image
+    subscription = Subscription.objects.get(user_id=user.id)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/db/models/query.py", line 633, in get
+    raise self.model.DoesNotExist(
+scrolling_ai_app.models.Subscription.DoesNotExist: Subscription matching query does not exist.
+ERROR 2025-07-25 10:25:29,272 log Internal Server Error: /api/create-campaign/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2121, in create_campaign
+    task = process_campaign_video_task.delay(campaign.id ,video_id, demo.id)
+AttributeError: 'NoneType' object has no attribute 'id'
+ERROR 2025-07-25 11:31:36,189 log Internal Server Error: /api/create-checkout-session/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 130, in create_checkout_session
+    plan = Plan.objects.get(price_id=price_id)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/db/models/query.py", line 636, in get
+    raise self.model.MultipleObjectsReturned(
+scrolling_ai_app.models.Plan.MultipleObjectsReturned: get() returned more than one Plan -- it returned 2!
+ERROR 2025-07-25 11:34:34,640 log Internal Server Error: /api/create-checkout-session/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 130, in create_checkout_session
+    plan = Plan.objects.get(price_id=price_id)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/db/models/manager.py", line 87, in manager_method
+    return getattr(self.get_queryset(), name)(*args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/db/models/query.py", line 636, in get
+    raise self.model.MultipleObjectsReturned(
+scrolling_ai_app.models.Plan.MultipleObjectsReturned: get() returned more than one Plan -- it returned 2!

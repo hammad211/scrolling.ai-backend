@@ -903,25 +903,40 @@ def get_all_videos(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
 
-        videos = GeneratedMedia.objects.filter(user=user, file_type='video').order_by('-created_at')
-        video_list = []
+        # Initialize MinIO client
         minio_client = Minio(
             ENDPOINT_HETZNER,
             access_key=ACCESS_KEY_HETZNER,
             secret_key=SECRET_KEY_HETZNER,
             secure=True
         )
-        for video in videos:
+
+        # Get generated media videos
+        generated_videos = GeneratedMedia.objects.filter(user=user, file_type='video').order_by('-created_at')
+        generated_video_list = []
+        for video in generated_videos:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, video.file)
-                video_list.append({
+                generated_video_list.append({
                     "id": video.id,
-                    "url": presigned_url
+                    "url": presigned_url,
+                    "type": "generated",
+                    "created_at": video.created_at.isoformat()
                 })
             except Exception as e:
                 continue
 
-        return JsonResponse({"videos": video_list}, status=200)
+        # Combine all videos and sort by creation date
+        all_videos = generated_video_list
+        all_videos.sort(key=lambda x: x['created_at'], reverse=True)
+
+        return JsonResponse({
+            "videos": all_videos,
+            "summary": {
+                "generated_videos_count": len(generated_video_list),
+                "total_videos_count": len(all_videos)
+            }
+        }, status=200)
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
@@ -1596,24 +1611,15 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
         raise self.retry(exc=e, countdown=60, max_retries=3)
 
 @shared_task(bind=True)
-def process_campaign_video_task(self, campaign_id, media_id, demo_id):
+def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, uploaded_video_id=None):
     try:
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
         campaign = Campaigns.objects.get(id=campaign_id)
-        media = GeneratedMedia.objects.get(id=media_id)
-        demo = DemoVideos.objects.get(id=demo_id)
         user = campaign.user
 
         base_dir = os.path.join(BASE_DIR, "tmp_videos", "campaigns")
         user_dir = os.path.join(base_dir, str(user.id))
         os.makedirs(user_dir, exist_ok=True)
-
-        media_video_path = os.path.join(user_dir, "media.mp4")
-        demo_video_path = os.path.join(user_dir, "demo.mp4")
-        encoded_media = os.path.join(user_dir, "encoded_media.mp4")
-        encoded_demo = os.path.join(user_dir, "encoded_demo.mp4")
-        concat_list_file = os.path.join(user_dir, "concat_list.txt")
-        final_video = os.path.join(user_dir, "final_output.mp4")
 
         client = Minio(
             ENDPOINT_HETZNER,
@@ -1622,21 +1628,74 @@ def process_campaign_video_task(self, campaign_id, media_id, demo_id):
             secure=True
         )
 
-        client.fget_object(BUCKET_HETZNER, media.file, media_video_path)
-        client.fget_object(BUCKET_HETZNER, demo.file, demo_video_path)
+        video_files = []
+        encoded_files = []
 
-        encode_video(media_video_path, encoded_media)
-        encode_video(demo_video_path, encoded_demo)
+        # Process generated media video
+        if media_id:
+            try:
+                media = GeneratedMedia.objects.get(id=media_id)
+                media_video_path = os.path.join(user_dir, "media.mp4")
+                encoded_media = os.path.join(user_dir, "encoded_media.mp4")
+                
+                client.fget_object(BUCKET_HETZNER, media.file, media_video_path)
+                encode_video(media_video_path, encoded_media)
+                encoded_files.append(encoded_media)
+            except Exception as e:
+                print(f"Error processing generated media: {e}")
 
-        create_concat_file([encoded_media, encoded_demo], concat_list_file)
-        concatenate_videos(concat_list_file, final_video)
+        # Process demo video
+        if demo_id:
+            try:
+                demo = DemoVideos.objects.get(id=demo_id)
+                demo_video_path = os.path.join(user_dir, "demo.mp4")
+                encoded_demo = os.path.join(user_dir, "encoded_demo.mp4")
+                
+                client.fget_object(BUCKET_HETZNER, demo.file, demo_video_path)
+                encode_video(demo_video_path, encoded_demo)
+                encoded_files.append(encoded_demo)
+            except Exception as e:
+                print(f"Error processing demo video: {e}")
 
+        # Process uploaded video
+        if uploaded_video_id:
+            try:
+                uploaded_video = UploadedVideos.objects.get(id=uploaded_video_id)
+                uploaded_video_path = os.path.join(user_dir, "uploaded_video.mp4")
+                encoded_uploaded = os.path.join(user_dir, "encoded_uploaded.mp4")
+                
+                client.fget_object(BUCKET_HETZNER, uploaded_video.file, uploaded_video_path)
+                encode_video(uploaded_video_path, encoded_uploaded)
+                encoded_files.append(encoded_uploaded)
+            except Exception as e:
+                print(f"Error processing uploaded video: {e}")
+
+        # If no videos were processed successfully, fail the campaign
+        if not encoded_files:
+            campaign.status = "FAILED"
+            campaign.save()
+            remove_folders_and_files(user_dir)
+            return
+
+        # Create final video
+        if len(encoded_files) == 1:
+            # Single video, just copy it
+            final_video = encoded_files[0]
+        else:
+            # Multiple videos, concatenate them
+            concat_list_file = os.path.join(user_dir, "concat_list.txt")
+            final_video = os.path.join(user_dir, "final_output.mp4")
+            create_concat_file(encoded_files, concat_list_file)
+            concatenate_videos(concat_list_file, final_video)
+
+        # Upload to MinIO
         timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_final.mp4"
         object_name = f"campaigns/{user.id}/{timestamped_name}"
 
         if not client.bucket_exists(BUCKET_HETZNER):
             campaign.status = "FAILED"
             campaign.save()
+            remove_folders_and_files(user_dir)
             return
 
         client.fput_object(
@@ -1659,6 +1718,7 @@ def process_campaign_video_task(self, campaign_id, media_id, demo_id):
             campaign.save()
         except:
             pass
+        remove_folders_and_files(user_dir)
         raise self.retry(exc=e, countdown=60, max_retries=3)
 
 @csrf_exempt
@@ -2022,6 +2082,7 @@ def create_campaign(request):
     product_id = data.get('productId')
     demo_id = data.get('demoId')
     video_id = data.get('videoId')
+    uploaded_video_id = data.get('uploadedVideoId')
 
     if not email:
         return JsonResponse({"error": "Email not provided"}, status=400)
@@ -2046,6 +2107,11 @@ def create_campaign(request):
     except GeneratedMedia.DoesNotExist:
         return JsonResponse({"error": "Video not found"}, status=404)
 
+    try:
+        uploaded_video = UploadedVideos.objects.get(id=uploaded_video_id) if uploaded_video_id else None
+    except UploadedVideos.DoesNotExist:
+        return JsonResponse({"error": "Uploaded video not found"}, status=404)
+
     existing_pending_task = Campaigns.objects.filter(user=user, status="PENDING").first()
     if existing_pending_task:
         return JsonResponse({
@@ -2057,6 +2123,7 @@ def create_campaign(request):
         user=user,
         demo=demo,
         video=video,
+        uploaded_video=uploaded_video,
         account = "No Account",
         next_video_interval = ['12:00'],
         name=data.get("name", "Untitled Campaign"),
@@ -2064,9 +2131,26 @@ def create_campaign(request):
         status="PENDING"
     )
 
-    task = process_campaign_video_task.delay(campaign.id ,video_id, demo.id)
-    campaign.task_id = task.id
-    campaign.save()
+    # Prepare task parameters - only pass valid IDs
+    task_video_id = video_id if video_id else None
+    task_demo_id = demo.id if demo else None
+    task_uploaded_video_id = uploaded_video.id if uploaded_video else None
+    
+    try:
+        task = process_campaign_video_task.delay(
+            campaign.id, 
+            task_video_id, 
+            task_demo_id,
+            task_uploaded_video_id
+        )
+        campaign.task_id = task.id
+        campaign.save()
+    except Exception as e:
+        # If task creation fails, delete the campaign and return error
+        campaign.delete()
+        return JsonResponse({
+            "error": f"Failed to start video processing: {str(e)}"
+        }, status=500)
 
     return JsonResponse({
         "message": "Video processing started",
@@ -2108,6 +2192,12 @@ def update_campaign(request, campaign_id):
             campaign.video = GeneratedMedia.objects.get(id=data['videoId'])
         except GeneratedMedia.DoesNotExist:
             return JsonResponse({"error": "Video not found"}, status=404)
+
+    if 'uploadedVideoId' in data:
+        try:
+            campaign.uploaded_video = UploadedVideos.objects.get(id=data['uploadedVideoId'])
+        except UploadedVideos.DoesNotExist:
+            return JsonResponse({"error": "Uploaded video not found"}, status=404)
 
     if 'name' in data:
         campaign.name = data['name']
