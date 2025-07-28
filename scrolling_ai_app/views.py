@@ -1759,11 +1759,6 @@ def create_ad_video(request):
     from django.utils import timezone
     from datetime import timedelta
     
-    # Clean up any stuck tasks first
-    cleanup_result = cleanup_stuck_tasks(timeout_minutes=30)
-    if cleanup_result['total_cleaned'] > 0:
-        print(f"Cleaned up {cleanup_result['total_cleaned']} stuck tasks for user {user.id}")
-    
     # Define timeout for stuck tasks (30 minutes)
     timeout_threshold = timezone.now() - timedelta(minutes=30)
     
@@ -2185,11 +2180,6 @@ def create_campaign(request):
     # Check for existing pending tasks and handle stuck tasks
     from django.utils import timezone
     from datetime import timedelta
-    
-    # Clean up any stuck tasks first
-    cleanup_result = cleanup_stuck_tasks(timeout_minutes=30)
-    if cleanup_result['total_cleaned'] > 0:
-        print(f"Cleaned up {cleanup_result['total_cleaned']} stuck tasks for user {user.id}")
     
     # Define timeout for stuck tasks (30 minutes)
     timeout_threshold = timezone.now() - timedelta(minutes=30)
@@ -2713,31 +2703,7 @@ def update_selected_account(request):
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
 
-@csrf_exempt
-@jwt_auth_required
-def cleanup_stuck_tasks_api(request):
-    """
-    API endpoint to manually trigger cleanup of stuck tasks
-    """
-    if request.method != 'POST':
-        return JsonResponse({"error": "Only POST method allowed"}, status=405)
-    
-    try:
-        data = json.loads(request.body)
-        timeout_minutes = data.get('timeout_minutes', 30)
-    except json.JSONDecodeError:
-        timeout_minutes = 30
-    
-    try:
-        result = cleanup_stuck_tasks(timeout_minutes)
-        return JsonResponse({
-            "message": "Cleanup completed successfully",
-            "result": result
-        }, status=200)
-    except Exception as e:
-        return JsonResponse({
-            "error": f"Cleanup failed: {str(e)}"
-        }, status=500)
+
 
 @csrf_exempt
 @jwt_auth_required
