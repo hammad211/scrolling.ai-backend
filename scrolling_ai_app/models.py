@@ -103,6 +103,14 @@ class DemoVideos(models.Model):
     file = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 
+class UploadedVideos(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='uploaded_videos')
+    file = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Uploaded video for {self.user.email} - {self.created_at.strftime('%Y-%m-%d %H:%M:%S')}"
+
 class Avatars(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='avatars', null=True, blank=True)
     file = models.TextField()
@@ -134,6 +142,7 @@ class Campaigns(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     video = models.ForeignKey(GeneratedMedia, on_delete=models.CASCADE, null=True, blank=True, related_name='video_references')
     demo = models.ForeignKey(DemoVideos, on_delete=models.CASCADE, null=True, blank=True, related_name='demo_references')
+    uploaded_video = models.ForeignKey(UploadedVideos, on_delete=models.CASCADE, null=True, blank=True, related_name='uploaded_video_references')
     task_id = models.CharField(max_length=100, blank=True, null=True)
     file = models.TextField()
     def set_intervals(self, intervals):

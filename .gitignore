@@ -8,3 +8,9 @@ media/
 __pycache__/
 */__pycache__/
 django_app.log
+add_credits.py
+fix_subscription.py
+test_subscription.py
+test_subscription_fix.py
+tmp_videos/
+tmp_videos/*
