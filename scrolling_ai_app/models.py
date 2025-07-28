@@ -41,7 +41,7 @@ class User(models.Model):
     )
 
     def __str__(self):
-        return self.username
+        return self.email
     
 class Subscription(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -145,6 +145,14 @@ class Campaigns(models.Model):
     uploaded_video = models.ForeignKey(UploadedVideos, on_delete=models.CASCADE, null=True, blank=True, related_name='uploaded_video_references')
     task_id = models.CharField(max_length=100, blank=True, null=True)
     file = models.TextField()
+    selected_tiktok_account = models.ForeignKey(
+        'UserTikTokAccounts',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='selected_for_campaigns'
+    )
+    
     def set_intervals(self, intervals):
         self.next_video_interval = json.dumps(intervals)
 

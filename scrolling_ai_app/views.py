@@ -43,6 +43,7 @@ import re
 import openai
 from .scheduler import schedule_post
 import replicate
+from django.utils import timezone
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
@@ -1754,11 +1755,46 @@ def create_ad_video(request):
     if not avatar_url and not demo_url:
         return JsonResponse({"error": "Provide at least demo video or avatar video"}, status=400)
 
-    existing_pending_task = GeneratedMedia.objects.filter(user=user, status="PENDING").first()
+    # Check for existing pending tasks and handle stuck tasks
+    from django.utils import timezone
+    from datetime import timedelta
+    
+    # Clean up any stuck tasks first
+    cleanup_result = cleanup_stuck_tasks(timeout_minutes=30)
+    if cleanup_result['total_cleaned'] > 0:
+        print(f"Cleaned up {cleanup_result['total_cleaned']} stuck tasks for user {user.id}")
+    
+    # Define timeout for stuck tasks (30 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    
+    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    stuck_tasks = GeneratedMedia.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__lt=timeout_threshold
+    )
+    
+    for stuck_task in stuck_tasks:
+        stuck_task.status = "FAILED"
+        stuck_task.save()
+        print(f"Marked stuck task {stuck_task.id} as FAILED for user {user.id}")
+    
+    # Now check for truly active pending tasks (created within the last 30 minutes)
+    existing_pending_task = GeneratedMedia.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__gte=timeout_threshold
+    ).first()
+    
     if existing_pending_task:
+        # Calculate how long the task has been running
+        task_age = timezone.now() - existing_pending_task.created_at
+        minutes_running = int(task_age.total_seconds() / 60)
+        
         return JsonResponse({
-            "error": "There is already one video in generation. Try again later!"
+            "error": f"There is already one video in generation. Task has been running for {minutes_running} minutes. Try again later!"
         }, status=429)
+    
     subscription.videos -= 1
     subscription.save()
     media = GeneratedMedia.objects.create(
@@ -1767,15 +1803,25 @@ def create_ad_video(request):
         status="PENDING"
     )
 
-    task = process_ad_video_task.delay(media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment)
-    media.task_id = task.id
-    media.save()
-
-    return JsonResponse({
-        "message": "Video processing started",
-        "media_id": media.id,
-        "task_id": task.id
-    }, status=202)
+    try:
+        task = process_ad_video_task.delay(media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment)
+        media.task_id = task.id
+        media.save()
+        
+        return JsonResponse({
+            "message": "Video processing started",
+            "media_id": media.id,
+            "task_id": task.id
+        }, status=202)
+    except Exception as e:
+        # If task creation fails, revert the subscription deduction and delete the media
+        subscription.videos += 1
+        subscription.save()
+        media.delete()
+        
+        return JsonResponse({
+            "error": f"Failed to start video processing: {str(e)}"
+        }, status=500)
 
 @csrf_exempt
 @jwt_auth_required
@@ -2061,11 +2107,35 @@ def get_all_campaigns(request):
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
     
-    campaigns_qs = Campaigns.objects.filter(user=user).values(
-        'id', 'task_id','name', 'description', 'status', 'next_video_interval', 'created_at',
-        'product_id', 'user_id'
-    ).order_by('-created_at')
-    return JsonResponse({'campaigns': list(campaigns_qs)})
+    campaigns_qs = Campaigns.objects.filter(user=user).select_related('selected_tiktok_account').order_by('-created_at')
+    
+    campaigns_list = []
+    for campaign in campaigns_qs:
+        campaign_data = {
+            'id': campaign.id,
+            'task_id': campaign.task_id,
+            'name': campaign.name,
+            'description': campaign.description,
+            'status': campaign.status,
+            'next_video_interval': campaign.next_video_interval,
+            'created_at': campaign.created_at,
+            'product_id': campaign.product_id,
+            'user_id': campaign.user_id,
+            'selected_tiktok_account': None
+        }
+        
+        # Add selected TikTok account information
+        if campaign.selected_tiktok_account:
+            campaign_data['selected_tiktok_account'] = {
+                'id': campaign.selected_tiktok_account.id,
+                'username': campaign.selected_tiktok_account.username,
+                'avatar_url': campaign.selected_tiktok_account.avatar_url,
+                'account': campaign.selected_tiktok_account.account
+            }
+        
+        campaigns_list.append(campaign_data)
+    
+    return JsonResponse({'campaigns': campaigns_list})
 
 @csrf_exempt
 @jwt_auth_required
@@ -2112,11 +2182,63 @@ def create_campaign(request):
     except UploadedVideos.DoesNotExist:
         return JsonResponse({"error": "Uploaded video not found"}, status=404)
 
-    existing_pending_task = Campaigns.objects.filter(user=user, status="PENDING").first()
+    # Check for existing pending tasks and handle stuck tasks
+    from django.utils import timezone
+    from datetime import timedelta
+    
+    # Clean up any stuck tasks first
+    cleanup_result = cleanup_stuck_tasks(timeout_minutes=30)
+    if cleanup_result['total_cleaned'] > 0:
+        print(f"Cleaned up {cleanup_result['total_cleaned']} stuck tasks for user {user.id}")
+    
+    # Define timeout for stuck tasks (30 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    
+    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    stuck_tasks = Campaigns.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__lt=timeout_threshold
+    )
+    
+    for stuck_task in stuck_tasks:
+        stuck_task.status = "FAILED"
+        stuck_task.save()
+        print(f"Marked stuck campaign task {stuck_task.id} as FAILED for user {user.id}")
+    
+    # Now check for truly active pending tasks (created within the last 30 minutes)
+    existing_pending_task = Campaigns.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__gte=timeout_threshold
+    ).first()
+    
     if existing_pending_task:
+        # Calculate how long the task has been running
+        task_age = timezone.now() - existing_pending_task.created_at
+        minutes_running = int(task_age.total_seconds() / 60)
+        
         return JsonResponse({
-            "error": "There is already one campaign video in generation. Try again later!"
+            "error": f"There is already one campaign video in generation. Task has been running for {minutes_running} minutes. Try again later!"
         }, status=429)
+    
+    # Get selected TikTok account from request data
+    selected_tiktok_account_id = data.get('selected_tiktok_account_id')
+    selected_tiktok_account = None
+    
+    if selected_tiktok_account_id:
+        try:
+            selected_tiktok_account = UserTikTokAccounts.objects.get(
+                id=selected_tiktok_account_id, 
+                user=user
+            )
+        except UserTikTokAccounts.DoesNotExist:
+            # If selected account doesn't exist, use user's default selected account
+            selected_tiktok_account = user.selected_account
+    
+    # If no selected account, use user's default selected account
+    if not selected_tiktok_account:
+        selected_tiktok_account = user.selected_account
     
     campaign = Campaigns.objects.create(
         product=product,
@@ -2128,7 +2250,8 @@ def create_campaign(request):
         next_video_interval = ['12:00'],
         name=data.get("name", "Untitled Campaign"),
         description=data.get("description", ""),
-        status="PENDING"
+        status="PENDING",
+        selected_tiktok_account=selected_tiktok_account
     )
 
     # Prepare task parameters - only pass valid IDs
@@ -2208,6 +2331,21 @@ def update_campaign(request, campaign_id):
     if 'account' in data:
         campaign.account = data['account']
 
+    if 'selected_tiktok_account_id' in data:
+        selected_tiktok_account_id = data['selected_tiktok_account_id']
+        if selected_tiktok_account_id:
+            try:
+                selected_tiktok_account = UserTikTokAccounts.objects.get(
+                    id=selected_tiktok_account_id, 
+                    user=campaign.user
+                )
+                campaign.selected_tiktok_account = selected_tiktok_account
+            except UserTikTokAccounts.DoesNotExist:
+                return JsonResponse({"error": "Selected TikTok account not found"}, status=404)
+        else:
+            # If no account selected, use user's default selected account
+            campaign.selected_tiktok_account = campaign.user.selected_account
+
     if 'status' in data:
         if data['status'] == "RUNNING" or data['status'] == "PAUSED":
             campaign.status = data['status']
@@ -2280,6 +2418,39 @@ def delete_campaign(request, campaign_id):
     except Campaigns.DoesNotExist:
         return JsonResponse({"error": "Campaign not found for this user"}, status=404)
     
+def get_tiktok_access_token(user, selected_account_id=None):
+    """
+    Get TikTok access token for a user and selected account
+    """
+    print(f"Getting TikTok access token for user {user.id}, selected_account_id: {selected_account_id}")
+    
+    if selected_account_id:
+        try:
+            account = UserTikTokAccounts.objects.get(id=selected_account_id, user=user)
+            print(f"Found specific account: {account.username} (ID: {account.id})")
+            return account.access_token, account
+        except UserTikTokAccounts.DoesNotExist:
+            print(f"Selected account ID {selected_account_id} not found for user {user.id}")
+            return None, None
+    
+    # If no specific account selected, use user's default selected account
+    if user.selected_account:
+        print(f"Using user's default selected account: {user.selected_account.username} (ID: {user.selected_account.id})")
+        return user.selected_account.access_token, user.selected_account
+    
+    # Fallback to first available account
+    try:
+        account = UserTikTokAccounts.objects.filter(user=user).first()
+        if account:
+            print(f"Using first available account: {account.username} (ID: {account.id})")
+            return account.access_token, account
+        else:
+            print(f"No TikTok accounts found for user {user.id}")
+            return None, None
+    except UserTikTokAccounts.DoesNotExist:
+        print(f"No TikTok accounts found for user {user.id}")
+        return None, None
+
 @csrf_exempt
 def post_video(request):
     try:
@@ -2292,43 +2463,69 @@ def post_video(request):
     user_id = data.get('user_id')
     video_id = data.get('video_id', None)
     video_url = data.get('video_url', None)
-    if not email:
-        if user_id:
+    campaign_id = data.get('campaign_id', None)
+    selected_account_id = data.get('selected_account_id')
+    
+    # Handle campaign_id parameter (from scheduler)
+    if campaign_id:
+        try:
+            campaign = Campaigns.objects.get(id=campaign_id)
+            user = campaign.user
+            video_url = campaign.file
+            caption = campaign.description
+            # Use campaign's selected TikTok account
+            if campaign.selected_tiktok_account:
+                selected_account_id = campaign.selected_tiktok_account.id
+            elif user.selected_account:
+                selected_account_id = user.selected_account.id
+        except Campaigns.DoesNotExist:
+            return JsonResponse({"error": "Campaign not found"}, status=404)
+    else:
+        # Handle direct API calls
+        if not email:
+            if user_id:
+                try:
+                    user = User.objects.get(id=user_id)
+                except User.DoesNotExist:
+                    return JsonResponse({"error": "User not found"}, status=404)
+        else:
             try:
-                user = User.objects.get(id=user_id)
+                user = User.objects.get(email=email)
             except User.DoesNotExist:
                 return JsonResponse({"error": "User not found"}, status=404)
-    else:
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
-            return JsonResponse({"error": "User not found"}, status=404)
 
-    if video_id:
-        try:
-            video = GeneratedMedia.objects.get(id=video_id)
-        except GeneratedMedia.DoesNotExist:
-            return JsonResponse({"error": "Video not found"}, status=404)
-        video_url = video.file
-    else:
-        try:
-            video_url_id = Campaigns.objects.get(file=video_url)
-            video_id = video_url_id.video_id
-        except GeneratedMedia.DoesNotExist:
-            return JsonResponse({"error": "Video id not found"}, status=404)
+        if video_id:
+            try:
+                video = GeneratedMedia.objects.get(id=video_id)
+            except GeneratedMedia.DoesNotExist:
+                return JsonResponse({"error": "Video not found"}, status=404)
+            video_url = video.file
+        else:
+            try:
+                video_url_id = Campaigns.objects.get(file=video_url)
+                video_id = video_url_id.video_id
+            except GeneratedMedia.DoesNotExist:
+                return JsonResponse({"error": "Video id not found"}, status=404)
 
-    try:
-        account = UserTikTokAccounts.objects.filter(user=user).last()
-    except UserTikTokAccounts.DoesNotExist:
-        return JsonResponse({"error": "No Tiktok account found"}, status=404)
+    # Get the selected TikTok account
+    ACCESS_TOKEN, account = get_tiktok_access_token(user, selected_account_id)
     
-    ACCESS_TOKEN = account.access_token
-    print("VIdeo Url", video_url)
-    print("Video ID:",video_id )
+    if not ACCESS_TOKEN or not account:
+        error_msg = f"No TikTok account found for user {user.id}"
+        if selected_account_id:
+            error_msg += f" with selected_account_id {selected_account_id}"
+        print(error_msg)
+        return JsonResponse({"error": error_msg}, status=404)
+    
+    print("Video Url:", video_url)
+    print("Video ID:", video_id)
     print("Email:", email)
     print("User:", user.id)
+    print("Selected TikTok Account ID:", selected_account_id)
+    print("TikTok Account Username:", account.username if account else "None")
+    print("Campaign ID:", campaign_id)
     # Setup local path
-    user_folder = os.path.join(settings.MEDIA_ROOT, str(user_id), "video")
+    user_folder = os.path.join(settings.MEDIA_ROOT, str(user.id), "video")
     os.makedirs(user_folder, exist_ok=True)
     local_video_path = os.path.join(user_folder, os.path.basename(video_url))
 
@@ -2515,3 +2712,68 @@ def update_selected_account(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
+
+@csrf_exempt
+@jwt_auth_required
+def cleanup_stuck_tasks_api(request):
+    """
+    API endpoint to manually trigger cleanup of stuck tasks
+    """
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    
+    try:
+        data = json.loads(request.body)
+        timeout_minutes = data.get('timeout_minutes', 30)
+    except json.JSONDecodeError:
+        timeout_minutes = 30
+    
+    try:
+        result = cleanup_stuck_tasks(timeout_minutes)
+        return JsonResponse({
+            "message": "Cleanup completed successfully",
+            "result": result
+        }, status=200)
+    except Exception as e:
+        return JsonResponse({
+            "error": f"Cleanup failed: {str(e)}"
+        }, status=500)
+
+@csrf_exempt
+@jwt_auth_required
+def get_campaign_details_with_account(request, campaign_id):
+    if request.method != "GET":
+        return JsonResponse({"error": "Only GET method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+        campaign_data = model_to_dict(campaign)
+        
+        # Add selected TikTok account information
+        selected_account_data = None
+        if campaign.selected_tiktok_account:
+            selected_account_data = {
+                "id": campaign.selected_tiktok_account.id,
+                "username": campaign.selected_tiktok_account.username,
+                "avatar_url": campaign.selected_tiktok_account.avatar_url,
+                "account": campaign.selected_tiktok_account.account
+            }
+        
+        campaign_data['selected_tiktok_account'] = selected_account_data
+        
+        # Add video URL if available
+        presigned_url = ""
+        if campaign.status == "SUCCEEDED" or campaign.status == "RUNNING":
+            client = Minio(
+                ENDPOINT_HETZNER,
+                access_key=ACCESS_KEY_HETZNER,
+                secret_key=SECRET_KEY_HETZNER,
+                secure=True
+            )
+            presigned_url = client.presigned_get_object(BUCKET_HETZNER, campaign.file)
+        campaign_data['url'] = presigned_url
+        
+        return JsonResponse(campaign_data, safe=False, status=200)
+        
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
