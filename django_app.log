@@ -258369,3 +258369,569 @@ Traceback (most recent call last):
   File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2461, in post_video
     ACCESS_TOKEN, account = get_tiktok_access_token(user, selected_account_id)
 NameError: name 'get_tiktok_access_token' is not defined
+ERROR 2025-07-28 17:51:32,823 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connectionpool.py", line 464, in _make_request
+    self._validate_conn(conn)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connectionpool.py", line 1093, in _validate_conn
+    conn.connect()
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connection.py", line 790, in connect
+    sock_and_verified = _ssl_wrap_socket_and_match_hostname(
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connection.py", line 969, in _ssl_wrap_socket_and_match_hostname
+    ssl_sock = ssl_wrap_socket(
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/util/ssl_.py", line 480, in ssl_wrap_socket
+    ssl_sock = _ssl_wrap_socket_impl(sock, context, tls_in_tls, server_hostname)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/util/ssl_.py", line 524, in _ssl_wrap_socket_impl
+    return ssl_context.wrap_socket(sock, server_hostname=server_hostname)
+  File "/usr/lib/python3.10/ssl.py", line 513, in wrap_socket
+    return self.sslsocket_class._create(
+  File "/usr/lib/python3.10/ssl.py", line 1100, in _create
+    self.do_handshake()
+  File "/usr/lib/python3.10/ssl.py", line 1371, in do_handshake
+    self._sslobj.do_handshake()
+ssl.SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1007)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connectionpool.py", line 787, in urlopen
+    response = self._make_request(
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connectionpool.py", line 488, in _make_request
+    raise new_e
+urllib3.exceptions.SSLError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1007)
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/adapters.py", line 667, in send
+    resp = conn.urlopen(
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connectionpool.py", line 841, in urlopen
+    retries = retries.increment(
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/util/retry.py", line 519, in increment
+    raise MaxRetryError(_pool, url, reason) from reason  # type: ignore[arg-type]
+urllib3.exceptions.MaxRetryError: HTTPSConnectionPool(host='open.tiktokapis.com', port=443): Max retries exceeded with url: /v2/post/publish/video/init/ (Caused by SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1007)')))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2564, in post_video
+    response = requests.post(url, headers=headers, json=payload)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/api.py", line 115, in post
+    return request("post", url, data=data, json=json, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/api.py", line 59, in request
+    return session.request(method=method, url=url, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/sessions.py", line 589, in request
+    resp = self.send(prep, **send_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/sessions.py", line 703, in send
+    r = adapter.send(request, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/adapters.py", line 698, in send
+    raise SSLError(e, request=request)
+requests.exceptions.SSLError: HTTPSConnectionPool(host='open.tiktokapis.com', port=443): Max retries exceeded with url: /v2/post/publish/video/init/ (Caused by SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1007)')))
+ERROR 2025-07-28 18:04:34,284 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:04:41,701 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:04:41,780 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:04:44,640 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:04:49,500 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:04:52,324 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:05:01,670 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:05:14,030 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:05:19,696 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:05:41,869 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:05:54,058 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:06:15,020 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:06:19,336 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:06:19,556 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:06:23,279 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-28 18:06:43,373 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:07:13,009 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:07:15,179 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:07:27,264 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:07:30,791 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:07:34,078 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:07:35,660 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:07:37,481 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:07:41,000 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:08:42,282 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:08:49,431 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-28 18:08:58,443 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:08:59,082 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:09:03,755 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-28 18:09:05,917 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:09:33,937 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:09:43,992 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:09:52,748 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:10:03,272 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:10:10,367 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:10:41,557 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:10:42,116 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:10:46,859 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:10:47,701 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:11:21,472 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:11:22,752 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:11:42,177 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:11:53,788 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:11:53,835 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:12:05,129 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:12:10,570 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:12:11,039 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:12:17,082 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:12:23,111 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:12:53,612 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:13:03,725 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:13:03,821 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:13:48,800 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:13:52,562 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:13:57,952 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:14:08,522 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:14:49,136 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:14:51,562 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:14:53,622 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-28 18:14:54,777 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:15:00,093 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:15:32,171 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:15:37,474 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:15:45,400 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:15:49,549 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:15:58,179 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:16:07,329 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:16:13,040 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:16:37,775 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:16:42,591 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:16:46,631 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:16:57,956 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:17:39,927 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:17:45,094 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:17:46,798 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:17:56,674 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:18:10,020 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:18:12,337 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:18:32,668 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:18:37,010 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:18:55,716 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:19:01,692 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-28 18:19:02,078 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:19:39,538 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:19:44,754 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:20:00,061 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:20:08,404 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:20:10,195 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:20:37,980 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:20:42,380 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:20:50,485 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:20:56,183 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:20:56,347 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:20:59,172 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:21:26,128 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:21:31,460 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:22:03,546 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:22:05,694 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:22:13,876 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:22:13,924 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-28 18:22:41,737 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:22:45,886 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:23:01,731 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:23:04,841 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:23:07,433 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:23:26,382 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:23:44,242 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:23:44,560 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:23:48,307 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:23:53,033 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:24:26,493 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:24:45,373 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:24:51,056 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:24:55,067 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:24:56,321 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:24:58,358 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:25:55,979 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:25:59,240 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:26:01,222 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:26:13,490 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:26:26,245 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:26:44,795 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:26:45,442 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:26:51,591 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:27:15,194 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:27:22,442 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:27:49,019 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:27:58,903 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:28:06,535 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:28:08,791 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:28:31,070 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:28:36,161 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:28:39,591 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:29:03,050 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:29:22,855 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:29:34,426 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:29:34,463 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:29:37,711 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:30:00,171 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:30:00,533 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:30:43,503 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:31:05,916 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:31:07,089 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:31:09,998 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:31:21,906 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:31:33,599 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:31:38,460 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:31:45,093 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:32:19,656 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:32:34,717 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:32:39,220 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:32:41,119 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:32:50,010 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:33:00,506 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:33:41,437 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:33:49,421 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:33:49,454 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:33:53,962 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:33:55,959 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:34:05,735 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:34:09,306 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:34:20,515 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:34:32,407 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:35:12,518 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:35:24,370 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:35:37,563 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:35:39,084 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:35:40,175 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:36:08,513 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:36:11,437 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:36:27,815 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:36:29,110 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:36:34,637 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:36:49,865 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:36:56,456 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:36:57,461 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:37:00,448 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:37:43,209 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:37:48,403 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:38:20,360 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:38:21,146 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:38:21,834 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:38:25,865 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:38:32,461 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:38:32,465 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:38:32,481 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:38:32,483 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:38:43,936 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:38:44,302 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:39:13,292 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:39:13,669 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:39:25,506 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:39:31,655 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:39:37,186 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:39:43,729 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:40:00,673 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:40:21,224 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:40:31,862 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-28 18:40:33,930 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:40:34,064 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:40:40,186 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:40:49,662 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:40:52,503 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:40:54,471 log Internal Server Error: /api/post-video/
+ERROR 2025-07-28 18:40:59,783 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:17:37,750 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:17:40,606 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:17:41,987 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:17:47,037 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:17:53,380 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:17:55,273 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:17:56,297 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:18:41,169 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:18:57,225 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:18:58,704 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:18:59,170 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:19:01,992 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:19:32,392 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:19:40,873 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:19:42,458 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:19:58,729 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:20:06,241 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:20:24,139 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:21:04,227 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:21:05,108 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:21:06,571 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:21:08,374 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:21:09,185 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:21:11,706 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:22:18,014 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:22:22,908 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:22:25,293 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:22:29,171 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:22:50,563 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:23:05,278 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:23:31,455 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:23:31,855 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-29 10:23:54,145 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:23:59,849 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:24:02,819 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:24:23,255 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:24:23,940 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:24:25,407 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:24:36,833 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:24:49,969 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:25:02,819 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:25:06,715 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:25:15,176 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:25:25,991 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:25:52,836 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:26:00,242 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:26:02,252 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:26:23,216 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:26:26,116 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:26:28,118 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:26:29,418 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:27:22,377 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:27:50,060 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:28:07,739 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:28:08,534 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:28:09,571 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:28:19,264 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:28:37,387 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:28:40,259 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:28:53,666 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:29:00,868 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:29:18,292 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:29:24,827 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:29:38,017 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:29:39,333 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:29:43,763 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:29:48,321 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:30:01,537 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:30:08,850 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:30:09,930 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:30:11,643 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-29 10:30:55,505 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:30:57,580 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-29 10:31:03,692 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:31:05,688 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:31:14,478 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:31:36,372 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:31:47,422 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:31:49,315 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:32:02,963 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:32:26,404 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:32:29,475 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:32:35,082 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:32:50,133 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:32:54,124 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:32:58,185 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:33:02,468 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:33:09,147 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:33:09,153 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:34:07,007 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:34:11,297 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:34:32,081 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:34:41,245 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:34:43,360 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:34:45,567 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:35:18,098 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:35:20,148 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:35:32,689 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:35:35,175 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:35:44,468 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:35:54,555 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:36:02,220 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:36:26,749 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:36:27,436 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2650, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-29 10:36:31,140 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:36:45,026 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:37:15,020 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:37:18,117 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:37:33,597 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:37:33,748 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:37:39,998 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:37:44,523 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:37:56,474 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:38:01,529 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:38:20,265 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:38:26,960 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:38:40,751 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:39:52,473 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2682, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-29 10:39:55,122 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:40:07,448 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:40:39,401 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:40:51,217 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2682, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-29 10:41:01,204 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:44:44,588 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2734, in post_video
+    video_size = os.path.getsize(local_video_path)
+  File "/usr/lib/python3.10/genericpath.py", line 50, in getsize
+    return os.stat(filename).st_size
+FileNotFoundError: [Errno 2] No such file or directory: '/home/hp/OptimaGeeks/scrolling.ai-backend/media/3/video/2025-07-28_140917.847331_final.mp4'
+ERROR 2025-07-29 10:44:53,927 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:45:08,790 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:45:20,874 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:45:30,828 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 10:47:04,556 log Internal Server Error: /api/post-video/

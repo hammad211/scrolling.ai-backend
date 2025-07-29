@@ -2507,6 +2507,15 @@ def post_video(request):
         print(error_msg)
         return JsonResponse({"error": error_msg}, status=404)
     
+    # Validate access token format
+    if not ACCESS_TOKEN or len(ACCESS_TOKEN.strip()) == 0:
+        error_msg = f"Invalid or empty access token for user {user.id}"
+        print(error_msg)
+        return JsonResponse({"error": error_msg}, status=400)
+    
+    print(f"✅ Access token length: {len(ACCESS_TOKEN)} characters")
+    print(f"✅ Access token starts with: {ACCESS_TOKEN[:10]}...")
+    
     print("Video Url:", video_url)
     print("Video ID:", video_id)
     print("Email:", email)
@@ -2514,10 +2523,19 @@ def post_video(request):
     print("Selected TikTok Account ID:", selected_account_id)
     print("TikTok Account Username:", account.username if account else "None")
     print("Campaign ID:", campaign_id)
+    
+    # Validate video URL
+    if not video_url:
+        error_msg = "Video URL is required"
+        print(f"❌ {error_msg}")
+        return JsonResponse({"error": error_msg}, status=400)
     # Setup local path
     user_folder = os.path.join(settings.MEDIA_ROOT, str(user.id), "video")
     os.makedirs(user_folder, exist_ok=True)
     local_video_path = os.path.join(user_folder, os.path.basename(video_url))
+    
+    print(f"✅ User folder: {user_folder}")
+    print(f"✅ Local video path: {local_video_path}")
 
     # Download video from Hetzner (MinIO)
     client = Minio(
@@ -2526,24 +2544,50 @@ def post_video(request):
         secret_key=SECRET_KEY_HETZNER,
         secure=True
     )
+    
+    print(f"✅ MinIO endpoint: {ENDPOINT_HETZNER}")
+    print(f"✅ MinIO bucket: {BUCKET_HETZNER}")
 
     try:
+        print(f"✅ Downloading from MinIO: {video_url}")
         client.fget_object(BUCKET_HETZNER, video_url, local_video_path)
         print("✅ Video downloaded successfully.")
+        
+        # Validate that the file was actually downloaded and has content
+        if not os.path.exists(local_video_path):
+            return JsonResponse({"error": "Video file was not downloaded properly"}, status=500)
+        
+        file_size = os.path.getsize(local_video_path)
+        if file_size == 0:
+            return JsonResponse({"error": "Downloaded video file is empty"}, status=500)
+            
+        print(f"✅ Video file size: {file_size} bytes")
+        
     except Exception as e:
+        print(f"❌ Error downloading video: {str(e)}")
+        print(f"❌ Error type: {type(e).__name__}")
         return JsonResponse({"error": f"Failed to download video: {str(e)}"}, status=500)
 
     # Calculate video size
     video_size = os.path.getsize(local_video_path)
     chunk_size = video_size
     total_chunk_count = 1
+    
+    # Validate video size (TikTok has limits)
+    if video_size > 500 * 1024 * 1024:  # 500MB limit
+        return JsonResponse({"error": "Video file too large (max 500MB)"}, status=400)
+    
+    print(f"✅ Video size: {video_size} bytes ({video_size / (1024*1024):.2f} MB)")
 
     # TikTok publish init
     url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+    print(f"✅ TikTok API URL: {url}")
     headers = {
         "Authorization": f"Bearer {ACCESS_TOKEN}",
         "Content-Type": "application/json"
     }
+    
+    print(f"✅ TikTok API headers: {json.dumps({k: v if k != 'Authorization' else 'Bearer ***' for k, v in headers.items()}, indent=2)}")
     payload = {
         "post_info": {
             "title": caption if caption else "#testing",
@@ -2560,50 +2604,117 @@ def post_video(request):
             "total_chunk_count": total_chunk_count
         }
     }
+    
+    print(f"✅ TikTok API payload: {json.dumps(payload, indent=2)}")
 
-    response = requests.post(url, headers=headers, json=payload)
-    if response.ok:
-        print("✅ Video publish initiated.")
-        print(json.dumps(response.json(), indent=2))
-        result = response.json()
-        # === Get video file size ===
-        video_size = os.path.getsize(local_video_path)
-
-        # === Prepare headers ===
-        headers = {
-            "Content-Range": f"bytes 0-{video_size - 1}/{video_size}",
-            "Content-Length": str(video_size),
-            "Content-Type": "video/mp4"
-        }
-
-        # === Read binary data and upload ===
-        with open(local_video_path, "rb") as f:
-            print(f"Uploading {local_video_path} to TikTok ({video_size} bytes)...")
-            response = requests.put(result['data']['upload_url'], headers=headers, data=f)
-
-        if response.ok:
-            print("Upload successful!")
+    try:
+        init_response = requests.post(url, headers=headers, json=payload, timeout=30)
+        print(f"✅ TikTok init response status: {init_response.status_code}")
+        print(f"✅ TikTok init response headers: {dict(init_response.headers)}")
+        
+        if init_response.ok:
+            print("✅ Video publish initiated.")
+            print(json.dumps(init_response.json(), indent=2))
+            result = init_response.json()
         else:
-            print("Upload failed")
-            print(f"Status Code: {response.status_code}")
-            print(response.text or response.content or response.reason)
-    else:
+            print(f"❌ TikTok init failed with status {init_response.status_code}")
+            print(f"❌ Response text: {init_response.text}")
+            print(f"❌ Response headers: {dict(init_response.headers)}")
+            TikTokUploadHistory.objects.create(
+                user_id=user.id,
+                video_id=video_id
+            )
+            result = {
+                "error": "Failed to initialize TikTok video upload",
+                "status_code": init_response.status_code,
+                "details": init_response.text
+            }
+            shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+            return JsonResponse(result, status=500)
+            
+    except requests.exceptions.RequestException as e:
+        print(f"❌ Network error during TikTok init: {str(e)}")
+        print(f"❌ Error type: {type(e).__name__}")
         TikTokUploadHistory.objects.create(
             user_id=user.id,
             video_id=video_id
         )
-        print("Failed to publish video.")
-        print(response.status_code)
-        print(response.text)
         result = {
-            "error": "Failed to publish video.",
-            "status_code": response.status_code,
-            "details": response.text
+            "error": "Network error during TikTok initialization",
+            "details": str(e)
+        }
+        shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+        return JsonResponse(result, status=500)
+        
+    # === Get video file size ===
+    video_size = os.path.getsize(local_video_path)
+
+    # === Prepare headers ===
+    headers = {
+        "Content-Range": f"bytes 0-{video_size - 1}/{video_size}",
+        "Content-Length": str(video_size),
+        "Content-Type": "video/mp4"
+    }
+    
+    print(f"✅ Upload headers: {json.dumps(headers, indent=2)}")
+
+    # === Read binary data and upload ===
+    try:
+        upload_url = result['data']['upload_url']
+        print(f"✅ Upload URL: {upload_url}")
+        
+        with open(local_video_path, "rb") as f:
+            print(f"Uploading {local_video_path} to TikTok ({video_size} bytes)...")
+            upload_response = requests.put(upload_url, headers=headers, data=f, timeout=60)
+
+        if upload_response.ok:
+            print("✅ Upload successful!")
+            print(f"✅ Upload response status: {upload_response.status_code}")
+            print(f"✅ Upload response headers: {dict(upload_response.headers)}")
+            result = {
+                "message": "Video uploaded successfully",
+                "publish_id": result.get('data', {}).get('publish_id'),
+                "upload_url": result.get('data', {}).get('upload_url')
+            }
+        else:
+            print(f"❌ Upload failed with status {upload_response.status_code}")
+            print(f"❌ Upload response text: {upload_response.text}")
+            print(f"❌ Upload response headers: {dict(upload_response.headers)}")
+            TikTokUploadHistory.objects.create(
+                user_id=user.id,
+                video_id=video_id
+            )
+            result = {
+                "error": "Failed to upload video to TikTok",
+                "status_code": upload_response.status_code,
+                "details": upload_response.text or upload_response.content or upload_response.reason
+            }
+            
+    except requests.exceptions.RequestException as e:
+        print(f"❌ Network error during upload: {str(e)}")
+        print(f"❌ Error type: {type(e).__name__}")
+        TikTokUploadHistory.objects.create(
+            user_id=user.id,
+            video_id=video_id
+        )
+        result = {
+            "error": "Network error during video upload",
+            "details": str(e)
         }
 
-    shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+    cleanup_path = os.path.join(settings.MEDIA_ROOT, str(user.id))
+    print(f"✅ Cleaning up: {cleanup_path}")
+    shutil.rmtree(cleanup_path, ignore_errors=True)
 
-    return JsonResponse(result, status=200 if response.ok else 500)
+    # Determine status code based on whether the operation was successful
+    if 'upload_response' in locals():
+        status_code = 200 if (init_response.ok and upload_response.ok) else 500
+    else:
+        status_code = 200 if init_response.ok else 500
+    
+    print(f"✅ Final response status: {status_code}")
+    print(f"✅ Final result: {json.dumps(result, indent=2)}")
+    return JsonResponse(result, status=status_code)
 
 @csrf_exempt
 def add_accounts(request):
