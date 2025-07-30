@@ -16,8 +16,10 @@ class Command(BaseCommand):
             defaults={
                 'interval': schedule,
                 'task': 'scrolling_ai_app.tasks.post_video_task',
-                'args': json.dumps([]),  # if task requires args, pass here
+                'args': json.dumps([]),
+                'enabled': True  # Re-enabled for TikTok posting
             }
         )
 
-        self.stdout.write(self.style.SUCCESS("Scheduled task created."))
+        self.stdout.write(self.style.SUCCESS("Global post_video_task enabled - this handles TikTok posting."))
+        self.stdout.write(self.style.SUCCESS("Individual campaign tasks are only for campaign management."))

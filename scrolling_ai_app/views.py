@@ -41,7 +41,7 @@ import traceback
 from celery import shared_task
 import re
 import openai
-from .scheduler import schedule_post
+from .scheduler import schedule_post, cleanup_campaign_tasks
 import replicate
 from django.utils import timezone
 
@@ -1640,7 +1640,7 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 encoded_media = os.path.join(user_dir, "encoded_media.mp4")
                 
                 client.fget_object(BUCKET_HETZNER, media.file, media_video_path)
-                encode_video(media_video_path, encoded_media)
+                encode_video(media_video_path, encoded_media, "9:16")  # Use portrait aspect ratio for campaigns
                 encoded_files.append(encoded_media)
             except Exception as e:
                 print(f"Error processing generated media: {e}")
@@ -1653,7 +1653,7 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 encoded_demo = os.path.join(user_dir, "encoded_demo.mp4")
                 
                 client.fget_object(BUCKET_HETZNER, demo.file, demo_video_path)
-                encode_video(demo_video_path, encoded_demo)
+                encode_video(demo_video_path, encoded_demo, "9:16")  # Use portrait aspect ratio for campaigns
                 encoded_files.append(encoded_demo)
             except Exception as e:
                 print(f"Error processing demo video: {e}")
@@ -1666,7 +1666,7 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 encoded_uploaded = os.path.join(user_dir, "encoded_uploaded.mp4")
                 
                 client.fget_object(BUCKET_HETZNER, uploaded_video.file, uploaded_video_path)
-                encode_video(uploaded_video_path, encoded_uploaded)
+                encode_video(uploaded_video_path, encoded_uploaded, "9:16")  # Use portrait aspect ratio for campaigns
                 encoded_files.append(encoded_uploaded)
             except Exception as e:
                 print(f"Error processing uploaded video: {e}")
@@ -2110,7 +2110,7 @@ def get_all_campaigns(request):
             'id': campaign.id,
             'task_id': campaign.task_id,
             'name': campaign.name,
-            'description': campaign.description,
+            'caption': campaign.description,
             'status': campaign.status,
             'next_video_interval': campaign.next_video_interval,
             'created_at': campaign.created_at,
@@ -2127,6 +2127,18 @@ def get_all_campaigns(request):
                 'avatar_url': campaign.selected_tiktok_account.avatar_url,
                 'account': campaign.selected_tiktok_account.account
             }
+        
+        # Add hooks information for the campaign
+        hooks_list = []
+        if campaign.product:
+            hooks = ProductHooks.objects.filter(Products=campaign.product).order_by('-created_at')
+            for hook in hooks:
+                hooks_list.append({
+                    'id': hook.id,
+                    'text': hook.text,
+                    'created_at': hook.created_at.isoformat()
+                })
+        campaign_data['hooks'] = hooks_list
         
         campaigns_list.append(campaign_data)
     
@@ -2268,7 +2280,8 @@ def create_campaign(request):
     return JsonResponse({
         "message": "Video processing started",
         "campaign_id": campaign.id,
-        "task_id": task.id
+        "task_id": task.id,
+        "caption": campaign.description
     }, status=202)
 
 @csrf_exempt
@@ -2345,6 +2358,9 @@ def update_campaign(request, campaign_id):
     if 'next_video_interval' in data:
         intervals = data['next_video_interval']
         if isinstance(intervals, list) and all(isinstance(i, str) and ':' in i for i in intervals):
+            # Clean up old scheduled tasks for this campaign before creating new ones
+            cleanup_campaign_tasks(campaign.id)
+            
             campaign.next_video_interval = intervals
             campaign.save()
 
@@ -2359,6 +2375,9 @@ def update_campaign(request, campaign_id):
 
     campaign.save()
     campaign_data = model_to_dict(campaign)
+    # Change description to caption in response
+    if 'description' in campaign_data:
+        campaign_data['caption'] = campaign_data.pop('description')
     return JsonResponse(campaign_data, safe=False, status=200)
 
 @csrf_exempt
@@ -2371,6 +2390,22 @@ def get_campaign_by_id(request, campaign_id):
         presigned_url = ""
         campaign = Campaigns.objects.get(id=campaign_id)
         campaign_data = model_to_dict(campaign)
+        # Change description to caption in response
+        if 'description' in campaign_data:
+            campaign_data['caption'] = campaign_data.pop('description')
+        
+        # Add hooks information for the campaign
+        hooks_list = []
+        if campaign.product:
+            hooks = ProductHooks.objects.filter(Products=campaign.product).order_by('-created_at')
+            for hook in hooks:
+                hooks_list.append({
+                    'id': hook.id,
+                    'text': hook.text,
+                    'created_at': hook.created_at.isoformat()
+                })
+        campaign_data['hooks'] = hooks_list
+        
         if campaign.status == "SUCCEEDED" or campaign.status == "RUNNING":
             client = Minio(
                 ENDPOINT_HETZNER,
@@ -2403,6 +2438,10 @@ def delete_campaign(request, campaign_id):
     
     try:
         campaign = Campaigns.objects.get(id=campaign_id)
+        
+        # Clean up all periodic tasks for this campaign before deleting
+        cleanup_campaign_tasks(campaign_id)
+        
         campaign.delete()
         return JsonResponse({"message": "Campaign deleted successfully"}, status=200)
     except Campaigns.DoesNotExist:
@@ -2443,6 +2482,19 @@ def get_tiktok_access_token(user, selected_account_id=None):
 
 @csrf_exempt
 def post_video(request):
+    """
+    Post a video to TikTok.
+    
+    Parameters:
+    - email or user_id: User identification
+    - video_id or video_url: Video to post
+    - caption: Video caption
+    - selected_account_id: (Optional) Specific TikTok account to use for this post
+      If not provided, uses user's default selected_account
+      
+    IMPORTANT: This endpoint does NOT update the user's default selected account.
+    To change the default account, use the update_selected_account endpoint.
+    """
     try:
         data = json.loads(request.body)
     except json.JSONDecodeError:
@@ -2453,89 +2505,48 @@ def post_video(request):
     user_id = data.get('user_id')
     video_id = data.get('video_id', None)
     video_url = data.get('video_url', None)
-    campaign_id = data.get('campaign_id', None)
-    selected_account_id = data.get('selected_account_id')
+    selected_account_id = data.get('selected_account_id', None)
     
-    # Handle campaign_id parameter (from scheduler)
-    if campaign_id:
-        try:
-            campaign = Campaigns.objects.get(id=campaign_id)
-            user = campaign.user
-            video_url = campaign.file
-            caption = campaign.description
-            # Use campaign's selected TikTok account
-            if campaign.selected_tiktok_account:
-                selected_account_id = campaign.selected_tiktok_account.id
-            elif user.selected_account:
-                selected_account_id = user.selected_account.id
-        except Campaigns.DoesNotExist:
-            return JsonResponse({"error": "Campaign not found"}, status=404)
-    else:
-        # Handle direct API calls
-        if not email:
-            if user_id:
-                try:
-                    user = User.objects.get(id=user_id)
-                except User.DoesNotExist:
-                    return JsonResponse({"error": "User not found"}, status=404)
-        else:
+    if not email:
+        if user_id:
             try:
-                user = User.objects.get(email=email)
+                user = User.objects.get(id=user_id)
             except User.DoesNotExist:
                 return JsonResponse({"error": "User not found"}, status=404)
+    else:
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
 
-        if video_id:
-            try:
-                video = GeneratedMedia.objects.get(id=video_id)
-            except GeneratedMedia.DoesNotExist:
-                return JsonResponse({"error": "Video not found"}, status=404)
-            video_url = video.file
-        else:
-            try:
-                video_url_id = Campaigns.objects.get(file=video_url)
-                video_id = video_url_id.video_id
-            except GeneratedMedia.DoesNotExist:
-                return JsonResponse({"error": "Video id not found"}, status=404)
+    if video_id:
+        try:
+            video = GeneratedMedia.objects.get(id=video_id)
+        except GeneratedMedia.DoesNotExist:
+            return JsonResponse({"error": "Video not found"}, status=404)
+        video_url = video.file
+    else:
+        try:
+            video_url_id = Campaigns.objects.get(file=video_url)
+            video_id = video_url_id.video_id
+        except GeneratedMedia.DoesNotExist:
+            return JsonResponse({"error": "Video id not found"}, status=404)
 
-    # Get the selected TikTok account
+    # Get TikTok access token using the helper function
     ACCESS_TOKEN, account = get_tiktok_access_token(user, selected_account_id)
     
     if not ACCESS_TOKEN or not account:
-        error_msg = f"No TikTok account found for user {user.id}"
-        if selected_account_id:
-            error_msg += f" with selected_account_id {selected_account_id}"
-        print(error_msg)
-        return JsonResponse({"error": error_msg}, status=404)
+        return JsonResponse({"error": "No TikTok account found or invalid account selected"}, status=404)
     
-    # Validate access token format
-    if not ACCESS_TOKEN or len(ACCESS_TOKEN.strip()) == 0:
-        error_msg = f"Invalid or empty access token for user {user.id}"
-        print(error_msg)
-        return JsonResponse({"error": error_msg}, status=400)
-    
-    print(f"✅ Access token length: {len(ACCESS_TOKEN)} characters")
-    print(f"✅ Access token starts with: {ACCESS_TOKEN[:10]}...")
-    
-    print("Video Url:", video_url)
-    print("Video ID:", video_id)
+    print(f"Using TikTok account: {account.username} (ID: {account.id})")
+    print("Video Url", video_url)
+    print("Video ID:",video_id )
     print("Email:", email)
     print("User:", user.id)
-    print("Selected TikTok Account ID:", selected_account_id)
-    print("TikTok Account Username:", account.username if account else "None")
-    print("Campaign ID:", campaign_id)
-    
-    # Validate video URL
-    if not video_url:
-        error_msg = "Video URL is required"
-        print(f"❌ {error_msg}")
-        return JsonResponse({"error": error_msg}, status=400)
     # Setup local path
     user_folder = os.path.join(settings.MEDIA_ROOT, str(user.id), "video")
     os.makedirs(user_folder, exist_ok=True)
     local_video_path = os.path.join(user_folder, os.path.basename(video_url))
-    
-    print(f"✅ User folder: {user_folder}")
-    print(f"✅ Local video path: {local_video_path}")
 
     # Download video from Hetzner (MinIO)
     client = Minio(
@@ -2544,50 +2555,24 @@ def post_video(request):
         secret_key=SECRET_KEY_HETZNER,
         secure=True
     )
-    
-    print(f"✅ MinIO endpoint: {ENDPOINT_HETZNER}")
-    print(f"✅ MinIO bucket: {BUCKET_HETZNER}")
 
     try:
-        print(f"✅ Downloading from MinIO: {video_url}")
         client.fget_object(BUCKET_HETZNER, video_url, local_video_path)
         print("✅ Video downloaded successfully.")
-        
-        # Validate that the file was actually downloaded and has content
-        if not os.path.exists(local_video_path):
-            return JsonResponse({"error": "Video file was not downloaded properly"}, status=500)
-        
-        file_size = os.path.getsize(local_video_path)
-        if file_size == 0:
-            return JsonResponse({"error": "Downloaded video file is empty"}, status=500)
-            
-        print(f"✅ Video file size: {file_size} bytes")
-        
     except Exception as e:
-        print(f"❌ Error downloading video: {str(e)}")
-        print(f"❌ Error type: {type(e).__name__}")
         return JsonResponse({"error": f"Failed to download video: {str(e)}"}, status=500)
 
     # Calculate video size
     video_size = os.path.getsize(local_video_path)
     chunk_size = video_size
     total_chunk_count = 1
-    
-    # Validate video size (TikTok has limits)
-    if video_size > 500 * 1024 * 1024:  # 500MB limit
-        return JsonResponse({"error": "Video file too large (max 500MB)"}, status=400)
-    
-    print(f"✅ Video size: {video_size} bytes ({video_size / (1024*1024):.2f} MB)")
 
     # TikTok publish init
     url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
-    print(f"✅ TikTok API URL: {url}")
     headers = {
         "Authorization": f"Bearer {ACCESS_TOKEN}",
         "Content-Type": "application/json"
     }
-    
-    print(f"✅ TikTok API headers: {json.dumps({k: v if k != 'Authorization' else 'Bearer ***' for k, v in headers.items()}, indent=2)}")
     payload = {
         "post_info": {
             "title": caption if caption else "#testing",
@@ -2604,117 +2589,60 @@ def post_video(request):
             "total_chunk_count": total_chunk_count
         }
     }
-    
-    print(f"✅ TikTok API payload: {json.dumps(payload, indent=2)}")
 
-    try:
-        init_response = requests.post(url, headers=headers, json=payload, timeout=30)
-        print(f"✅ TikTok init response status: {init_response.status_code}")
-        print(f"✅ TikTok init response headers: {dict(init_response.headers)}")
-        
-        if init_response.ok:
-            print("✅ Video publish initiated.")
-            print(json.dumps(init_response.json(), indent=2))
-            result = init_response.json()
-        else:
-            print(f"❌ TikTok init failed with status {init_response.status_code}")
-            print(f"❌ Response text: {init_response.text}")
-            print(f"❌ Response headers: {dict(init_response.headers)}")
-            TikTokUploadHistory.objects.create(
-                user_id=user.id,
-                video_id=video_id
-            )
-            result = {
-                "error": "Failed to initialize TikTok video upload",
-                "status_code": init_response.status_code,
-                "details": init_response.text
-            }
-            shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
-            return JsonResponse(result, status=500)
-            
-    except requests.exceptions.RequestException as e:
-        print(f"❌ Network error during TikTok init: {str(e)}")
-        print(f"❌ Error type: {type(e).__name__}")
-        TikTokUploadHistory.objects.create(
-            user_id=user.id,
-            video_id=video_id
-        )
-        result = {
-            "error": "Network error during TikTok initialization",
-            "details": str(e)
+    init_response = requests.post(url, headers=headers, json=payload)
+    upload_response = None  # Initialize upload_response
+    
+    if init_response.ok:
+        print("✅ Video publish initiated.")
+        print(json.dumps(init_response.json(), indent=2))
+        result = init_response.json()
+        # === Get video file size ===
+        video_size = os.path.getsize(local_video_path)
+
+        # === Prepare headers ===
+        headers = {
+            "Content-Range": f"bytes 0-{video_size - 1}/{video_size}",
+            "Content-Length": str(video_size),
+            "Content-Type": "video/mp4"
         }
-        shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
-        return JsonResponse(result, status=500)
-        
-    # === Get video file size ===
-    video_size = os.path.getsize(local_video_path)
 
-    # === Prepare headers ===
-    headers = {
-        "Content-Range": f"bytes 0-{video_size - 1}/{video_size}",
-        "Content-Length": str(video_size),
-        "Content-Type": "video/mp4"
-    }
-    
-    print(f"✅ Upload headers: {json.dumps(headers, indent=2)}")
-
-    # === Read binary data and upload ===
-    try:
-        upload_url = result['data']['upload_url']
-        print(f"✅ Upload URL: {upload_url}")
-        
+        # === Read binary data and upload ===
         with open(local_video_path, "rb") as f:
             print(f"Uploading {local_video_path} to TikTok ({video_size} bytes)...")
-            upload_response = requests.put(upload_url, headers=headers, data=f, timeout=60)
+            upload_response = requests.put(result['data']['upload_url'], headers=headers, data=f)
 
         if upload_response.ok:
-            print("✅ Upload successful!")
-            print(f"✅ Upload response status: {upload_response.status_code}")
-            print(f"✅ Upload response headers: {dict(upload_response.headers)}")
-            result = {
-                "message": "Video uploaded successfully",
-                "publish_id": result.get('data', {}).get('publish_id'),
-                "upload_url": result.get('data', {}).get('upload_url')
-            }
+            print("Upload successful!")
+            result = {"message": "Video uploaded successfully to TikTok"}
         else:
-            print(f"❌ Upload failed with status {upload_response.status_code}")
-            print(f"❌ Upload response text: {upload_response.text}")
-            print(f"❌ Upload response headers: {dict(upload_response.headers)}")
-            TikTokUploadHistory.objects.create(
-                user_id=user.id,
-                video_id=video_id
-            )
+            print("Upload failed")
+            print(f"Status Code: {upload_response.status_code}")
+            print(upload_response.text or upload_response.content or upload_response.reason)
             result = {
                 "error": "Failed to upload video to TikTok",
                 "status_code": upload_response.status_code,
-                "details": upload_response.text or upload_response.content or upload_response.reason
+                "details": upload_response.text or upload_response.reason
             }
-            
-    except requests.exceptions.RequestException as e:
-        print(f"❌ Network error during upload: {str(e)}")
-        print(f"❌ Error type: {type(e).__name__}")
+    else:
         TikTokUploadHistory.objects.create(
             user_id=user.id,
             video_id=video_id
         )
+        print("Failed to publish video.")
+        print(init_response.status_code)
+        print(init_response.text)
         result = {
-            "error": "Network error during video upload",
-            "details": str(e)
+            "error": "Failed to publish video.",
+            "status_code": init_response.status_code,
+            "details": init_response.text
         }
 
-    cleanup_path = os.path.join(settings.MEDIA_ROOT, str(user.id))
-    print(f"✅ Cleaning up: {cleanup_path}")
-    shutil.rmtree(cleanup_path, ignore_errors=True)
+    shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
 
-    # Determine status code based on whether the operation was successful
-    if 'upload_response' in locals():
-        status_code = 200 if (init_response.ok and upload_response.ok) else 500
-    else:
-        status_code = 200 if init_response.ok else 500
-    
-    print(f"✅ Final response status: {status_code}")
-    print(f"✅ Final result: {json.dumps(result, indent=2)}")
-    return JsonResponse(result, status=status_code)
+    # Determine success based on upload response if publish was successful, otherwise based on init response
+    success = init_response.ok and (upload_response.ok if upload_response else False)
+    return JsonResponse(result, status=200 if success else 500)
 
 @csrf_exempt
 def add_accounts(request):
@@ -2789,6 +2717,18 @@ def get_all_accounts(request):
 
 @csrf_exempt
 def update_selected_account(request):
+    """
+    Update the user's DEFAULT selected TikTok account.
+    This should ONLY be called when the user wants to change their default account preference.
+    
+    DO NOT call this endpoint when:
+    - Posting a single video with a specific account (use selected_account_id in post_video instead)
+    - Creating a campaign with a specific account (use selected_tiktok_account_id in create_campaign)
+    
+    This endpoint affects:
+    - Future campaigns that don't specify a selected_tiktok_account_id
+    - Single posts that don't specify a selected_account_id
+    """
     try:
         data = json.loads(request.body)
         email = data.get("email")
@@ -2807,7 +2747,7 @@ def update_selected_account(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "TikTok Account not found"}, status=404)
         
-        user.selected_tiktok_account = account
+        user.selected_account = account
         user.save()
         return JsonResponse({"message": "TikTok account changed successfully"}, status=200)
 
@@ -2825,6 +2765,9 @@ def get_campaign_details_with_account(request, campaign_id):
     try:
         campaign = Campaigns.objects.get(id=campaign_id)
         campaign_data = model_to_dict(campaign)
+        # Change description to caption in response
+        if 'description' in campaign_data:
+            campaign_data['caption'] = campaign_data.pop('description')
         
         # Add selected TikTok account information
         selected_account_data = None
@@ -2837,6 +2780,18 @@ def get_campaign_details_with_account(request, campaign_id):
             }
         
         campaign_data['selected_tiktok_account'] = selected_account_data
+        
+        # Add hooks information for the campaign
+        hooks_list = []
+        if campaign.product:
+            hooks = ProductHooks.objects.filter(Products=campaign.product).order_by('-created_at')
+            for hook in hooks:
+                hooks_list.append({
+                    'id': hook.id,
+                    'text': hook.text,
+                    'created_at': hook.created_at.isoformat()
+                })
+        campaign_data['hooks'] = hooks_list
         
         # Add video URL if available
         presigned_url = ""
@@ -2854,3 +2809,403 @@ def get_campaign_details_with_account(request, campaign_id):
         
     except Campaigns.DoesNotExist:
         return JsonResponse({"error": "Campaign not found"}, status=404)
+
+
+@csrf_exempt
+@jwt_auth_required
+def get_campaign_captions(request, campaign_id):
+    """
+    Purpose: Fetch existing captions for the campaign
+    Response: { captions: string[] }
+    """
+    if request.method != "GET":
+        return JsonResponse({"error": "Only GET method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+        
+        # Split description into captions array (assuming descriptions are separated by newlines or similar)
+        # If description is a single caption, return it as a single-item array
+        captions = []
+        if campaign.description:
+            # Split by newlines and filter out empty strings
+            captions = [caption.strip() for caption in campaign.description.split('\n') if caption.strip()]
+            # If no newlines found, treat the entire description as a single caption
+            if not captions and campaign.description.strip():
+                captions = [campaign.description.strip()]
+        
+        return JsonResponse({"captions": captions}, status=200)
+        
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+
+@csrf_exempt
+@jwt_auth_required
+def update_campaign_caption(request, campaign_id):
+    """
+    Save the caption and update the campaign.
+    Caption is same as from the create-campaign response field which is "description"
+    """
+    if request.method != "PATCH":
+        return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    # Update caption (which maps to description field)
+    if 'caption' in data:
+        # Keep previous caption and add the new one
+        if campaign.description:
+            campaign.description = campaign.description + "\n" + data['caption']
+        else:
+            campaign.description = data['caption']
+        campaign.save()
+        
+        return JsonResponse({
+            "message": "Caption updated successfully",
+            "caption": campaign.description
+        }, status=200)
+    else:
+        return JsonResponse({"error": "Caption field is required"}, status=400)
+
+
+@csrf_exempt
+@jwt_auth_required
+def delete_campaign_caption(request, campaign_id):
+    """
+    Delete a specific caption for the campaign by index or caption text
+    """
+    if request.method != "DELETE":
+        return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    if not campaign.description:
+        return JsonResponse({"error": "No captions to delete"}, status=400)
+
+    # Split captions into array
+    captions = [caption.strip() for caption in campaign.description.split('\n') if caption.strip()]
+    
+    if not captions:
+        return JsonResponse({"error": "No captions to delete"}, status=400)
+
+    # Check if index is provided
+    if 'index' in data:
+        caption_index = data['index']
+        if 0 <= caption_index < len(captions):
+            deleted_caption = captions.pop(caption_index)
+            # Update campaign description with remaining captions
+            campaign.description = '\n'.join(captions)
+            campaign.save()
+            
+            return JsonResponse({
+                "message": "Caption deleted successfully",
+                "deleted_caption": deleted_caption,
+                "remaining_captions": captions
+            }, status=200)
+        else:
+            return JsonResponse({"error": "Invalid caption index"}, status=400)
+    
+    # Check if caption text is provided
+    elif 'caption' in data:
+        caption_to_delete = data['caption']
+        if caption_to_delete in captions:
+            captions.remove(caption_to_delete)
+            # Update campaign description with remaining captions
+            campaign.description = '\n'.join(captions)
+            campaign.save()
+            
+            return JsonResponse({
+                "message": "Caption deleted successfully",
+                "deleted_caption": caption_to_delete,
+                "remaining_captions": captions
+            }, status=200)
+        else:
+            return JsonResponse({"error": "Caption not found"}, status=404)
+    
+    else:
+        return JsonResponse({"error": "Either 'index' or 'caption' field is required"}, status=400)
+
+
+@csrf_exempt
+@jwt_auth_required
+def update_demo_campaign(request, campaign_id):
+    """
+    Update campaign with new demo and regenerate video
+    """
+    if request.method != "PATCH":
+        return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    demo_id = data.get('demoId')
+    if not demo_id:
+        return JsonResponse({"error": "Demo ID is required"}, status=400)
+
+    # Validate demo exists
+    try:
+        new_demo = DemoVideos.objects.get(id=demo_id)
+    except DemoVideos.DoesNotExist:
+        return JsonResponse({"error": "Demo not found"}, status=404)
+
+    # Check if the same demo is already used
+    if campaign.demo and campaign.demo.id == demo_id:
+        return JsonResponse({
+            "message": "This demo is already used in this campaign",
+            "campaign_id": campaign.id,
+            "demo_id": demo_id,
+            "status": "no_change"
+        }, status=200)
+
+    # Check for existing pending tasks and handle stuck tasks
+    from django.utils import timezone
+    from datetime import timedelta
+    
+    # Define timeout for stuck tasks (30 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    
+    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    stuck_tasks = Campaigns.objects.filter(
+        user=campaign.user, 
+        status="PENDING",
+        created_at__lt=timeout_threshold
+    )
+    
+    if stuck_tasks.exists():
+        stuck_tasks.update(status="FAILED")
+        print(f"Marked {stuck_tasks.count()} stuck tasks as failed")
+    
+    # Check if user has any active pending tasks for campaigns
+    active_pending_task = Campaigns.objects.filter(
+        user=campaign.user, 
+        status="PENDING",
+        created_at__gte=timeout_threshold
+    ).exclude(id=campaign.id).first()
+    
+    if active_pending_task:
+        # Calculate how long the task has been running
+        task_age = timezone.now() - active_pending_task.created_at
+        minutes_running = int(task_age.total_seconds() / 60)
+        
+        return JsonResponse({
+            "error": f"There is already one campaign video in generation. Task has been running for {minutes_running} minutes. Try again later!"
+        }, status=429)
+
+    # Update campaign with new demo
+    campaign.demo = new_demo
+    campaign.status = "PENDING"
+    campaign.save()
+
+    # Prepare task parameters - maintain existing video and uploaded_video if they exist
+    task_video_id = campaign.video.id if campaign.video else None
+    task_demo_id = new_demo.id
+    task_uploaded_video_id = campaign.uploaded_video.id if campaign.uploaded_video else None
+    
+    try:
+        # Start the video processing task
+        task = process_campaign_video_task.delay(
+            campaign.id, 
+            task_video_id, 
+            task_demo_id,
+            task_uploaded_video_id
+        )
+        campaign.task_id = task.id
+        campaign.save()
+        
+        return JsonResponse({
+            "message": "Demo updated and video processing started",
+            "campaign_id": campaign.id,
+            "task_id": task.id,
+            "demo_id": demo_id,
+            "status": "processing"
+        }, status=202)
+        
+    except Exception as e:
+        # If task creation fails, revert the demo change
+        campaign.status = "FAILED"
+        campaign.save()
+        return JsonResponse({
+            "error": f"Failed to start video processing: {str(e)}"
+        }, status=500)
+
+
+@csrf_exempt
+@jwt_auth_required
+def update_uploaded_video_campaign(request, campaign_id):
+    """
+    Update campaign with new uploaded video and regenerate video
+    """
+    if request.method != "PATCH":
+        return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    uploaded_video_id = data.get('uploadedVideoId')
+    if not uploaded_video_id:
+        return JsonResponse({"error": "Uploaded Video ID is required"}, status=400)
+
+    # Validate uploaded video exists
+    try:
+        new_uploaded_video = UploadedVideos.objects.get(id=uploaded_video_id)
+    except UploadedVideos.DoesNotExist:
+        return JsonResponse({"error": "Uploaded video not found"}, status=404)
+
+    # Check if the same uploaded video is already used
+    if campaign.uploaded_video and campaign.uploaded_video.id == uploaded_video_id:
+        return JsonResponse({
+            "message": "This uploaded video is already used in this campaign",
+            "campaign_id": campaign.id,
+            "uploaded_video_id": uploaded_video_id,
+            "status": "no_change"
+        }, status=200)
+
+    # Check for existing pending tasks and handle stuck tasks
+    from django.utils import timezone
+    from datetime import timedelta
+    
+    # Define timeout for stuck tasks (30 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    
+    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    stuck_tasks = Campaigns.objects.filter(
+        user=campaign.user, 
+        status="PENDING",
+        created_at__lt=timeout_threshold
+    )
+    
+    if stuck_tasks.exists():
+        stuck_tasks.update(status="FAILED")
+        print(f"Marked {stuck_tasks.count()} stuck tasks as failed")
+    
+    # Check if user has any active pending tasks for campaigns
+    active_pending_task = Campaigns.objects.filter(
+        user=campaign.user, 
+        status="PENDING",
+        created_at__gte=timeout_threshold
+    ).exclude(id=campaign.id).first()
+    
+    if active_pending_task:
+        # Calculate how long the task has been running
+        task_age = timezone.now() - active_pending_task.created_at
+        minutes_running = int(task_age.total_seconds() / 60)
+        
+        return JsonResponse({
+            "error": f"There is already one campaign video in generation. Task has been running for {minutes_running} minutes. Try again later!"
+        }, status=429)
+
+    # Update campaign with new uploaded video
+    campaign.uploaded_video = new_uploaded_video
+    campaign.status = "PENDING"
+    campaign.save()
+
+    # Prepare task parameters - maintain existing video and demo if they exist
+    task_video_id = campaign.video.id if campaign.video else None
+    task_demo_id = campaign.demo.id if campaign.demo else None
+    task_uploaded_video_id = new_uploaded_video.id
+    
+    try:
+        # Start the video processing task
+        task = process_campaign_video_task.delay(
+            campaign.id, 
+            task_video_id, 
+            task_demo_id,
+            task_uploaded_video_id
+        )
+        campaign.task_id = task.id
+        campaign.save()
+        
+        return JsonResponse({
+            "message": "Uploaded video updated and video processing started",
+            "campaign_id": campaign.id,
+            "task_id": task.id,
+            "uploaded_video_id": uploaded_video_id,
+            "status": "processing"
+        }, status=202)
+        
+    except Exception as e:
+        # If task creation fails, revert the uploaded video change
+        campaign.status = "FAILED"
+        campaign.save()
+        return JsonResponse({
+            "error": f"Failed to start video processing: {str(e)}"
+        }, status=500)
+
+
+@csrf_exempt
+@jwt_auth_required
+def get_campaign_hooks(request, campaign_id):
+    """
+    Get hooks available for the campaign based on its associated product
+    Response: { hooks: [{ id: int, text: string, created_at: datetime }] }
+    """
+    if request.method != "GET":
+        return JsonResponse({"error": "Only GET method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    # Check if campaign has an associated product
+    if not campaign.product:
+        return JsonResponse({
+            "hooks": [],
+            "message": "No product associated with this campaign"
+        }, status=200)
+
+    # Get all hooks for the campaign's product
+    try:
+        hooks = ProductHooks.objects.filter(Products=campaign.product).order_by('-created_at')
+        
+        hooks_list = []
+        for hook in hooks:
+            hooks_list.append({
+                'id': hook.id,
+                'text': hook.text,
+                'created_at': hook.created_at.isoformat()
+            })
+        
+        return JsonResponse({
+            "hooks": hooks_list,
+            "campaign_id": campaign.id,
+            "product_id": campaign.product.id,
+            "product_name": campaign.product.name,
+            "total_hooks": len(hooks_list)
+        }, status=200)
+        
+    except Exception as e:
+        return JsonResponse({
+            "error": f"Failed to fetch hooks: {str(e)}"
+        }, status=500)

@@ -132,12 +132,27 @@ def download_video(url, output_path):
             f.write(chunk)
     print(f"Downloaded to: {output_path}")
 
-def encode_video(input_path, output_path):
-    print(f"Encoding {input_path} to {output_path}")
+def encode_video(input_path, output_path, aspect_ratio="16:9"):
+    """
+    Encode video with specified aspect ratio.
+    
+    Args:
+        input_path (str): Path to input video file
+        output_path (str): Path to output encoded video file
+        aspect_ratio (str): Aspect ratio - "16:9" for landscape, "9:16" for portrait
+    """
+    print(f"Encoding {input_path} to {output_path} with aspect ratio {aspect_ratio}")
+    
+    # Set scale filter based on aspect ratio
+    if aspect_ratio == "9:16":
+        scale_filter = "scale=720:1280"  # Portrait for mobile/TikTok
+    else:
+        scale_filter = "scale=1280:720"  # Default landscape for backward compatibility
+    
     subprocess.run([
         "ffmpeg", "-y",
         "-i", input_path,
-        "-vf", "scale=1280:720",
+        "-vf", scale_filter,
         "-r", "30",
         "-c:v", "libx264",
         "-preset", "fast",
@@ -146,7 +161,7 @@ def encode_video(input_path, output_path):
         "-movflags", "+faststart",
         output_path
     ], check=True)
-    print(f"Encoded: {output_path}")
+    print(f"Encoded: {output_path} ({aspect_ratio})")
 
 
 def create_concat_file(video_paths, file_path):

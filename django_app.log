@@ -1,1 +1,314 @@
 ERROR 2025-07-29 10:48:03,430 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 12:53:00,419 log Internal Server Error: /api/post-video/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connection.py", line 198, in _new_conn
+    sock = connection.create_connection(
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/util/connection.py", line 60, in create_connection
+    for res in socket.getaddrinfo(host, port, family, socket.SOCK_STREAM):
+  File "/usr/lib/python3.10/socket.py", line 955, in getaddrinfo
+    for res in _socket.getaddrinfo(host, port, family, type, proto, flags):
+socket.gaierror: [Errno -3] Temporary failure in name resolution
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connectionpool.py", line 787, in urlopen
+    response = self._make_request(
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connectionpool.py", line 488, in _make_request
+    raise new_e
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connectionpool.py", line 464, in _make_request
+    self._validate_conn(conn)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connectionpool.py", line 1093, in _validate_conn
+    conn.connect()
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connection.py", line 753, in connect
+    self.sock = sock = self._new_conn()
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connection.py", line 205, in _new_conn
+    raise NameResolutionError(self.host, self, e) from e
+urllib3.exceptions.NameResolutionError: <urllib3.connection.HTTPSConnection object at 0x7960b132ea70>: Failed to resolve 'open-upload-va.tiktokapis.com' ([Errno -3] Temporary failure in name resolution)
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/adapters.py", line 667, in send
+    resp = conn.urlopen(
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/connectionpool.py", line 841, in urlopen
+    retries = retries.increment(
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/urllib3/util/retry.py", line 519, in increment
+    raise MaxRetryError(_pool, url, reason) from reason  # type: ignore[arg-type]
+urllib3.exceptions.MaxRetryError: HTTPSConnectionPool(host='open-upload-va.tiktokapis.com', port=443): Max retries exceeded with url: /upload?upload_id=7532408208851929093&upload_token=4c123259-3a70-9a90-df46-8ab23b9952db (Caused by NameResolutionError("<urllib3.connection.HTTPSConnection object at 0x7960b132ea70>: Failed to resolve 'open-upload-va.tiktokapis.com' ([Errno -3] Temporary failure in name resolution)"))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2579, in post_video
+    response = requests.put(result['data']['upload_url'], headers=headers, data=f)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/api.py", line 130, in put
+    return request("put", url, data=data, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/api.py", line 59, in request
+    return session.request(method=method, url=url, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/sessions.py", line 589, in request
+    resp = self.send(prep, **send_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/sessions.py", line 703, in send
+    r = adapter.send(request, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/requests/adapters.py", line 700, in send
+    raise ConnectionError(e, request=request)
+requests.exceptions.ConnectionError: HTTPSConnectionPool(host='open-upload-va.tiktokapis.com', port=443): Max retries exceeded with url: /upload?upload_id=7532408208851929093&upload_token=4c123259-3a70-9a90-df46-8ab23b9952db (Caused by NameResolutionError("<urllib3.connection.HTTPSConnection object at 0x7960b132ea70>: Failed to resolve 'open-upload-va.tiktokapis.com' ([Errno -3] Temporary failure in name resolution)"))
+ERROR 2025-07-29 13:02:40,164 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 13:04:40,425 log Internal Server Error: /api/post-video/
+ERROR 2025-07-29 15:04:47,336 log Internal Server Error: /api/post-video/
+ERROR 2025-07-30 10:36:39,608 log Internal Server Error: /api/get-campaign-by-id/19/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2617, in get_campaign_by_id
+    return JsonResponse(campaign_data, safe=False, status=200)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/http/response.py", line 751, in __init__
+    data = json.dumps(data, cls=encoder, **json_dumps_params)
+  File "/usr/lib/python3.10/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+  File "/usr/lib/python3.10/json/encoder.py", line 199, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.10/json/encoder.py", line 257, in iterencode
+    return _iterencode(o, 0)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/serializers/json.py", line 114, in default
+    return super().default(o)
+  File "/usr/lib/python3.10/json/encoder.py", line 179, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type GeneratedMedia is not JSON serializable
+ERROR 2025-07-30 10:36:39,692 log Internal Server Error: /api/get-campaign-by-id/19/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2617, in get_campaign_by_id
+    return JsonResponse(campaign_data, safe=False, status=200)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/http/response.py", line 751, in __init__
+    data = json.dumps(data, cls=encoder, **json_dumps_params)
+  File "/usr/lib/python3.10/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+  File "/usr/lib/python3.10/json/encoder.py", line 199, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.10/json/encoder.py", line 257, in iterencode
+    return _iterencode(o, 0)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/serializers/json.py", line 114, in default
+    return super().default(o)
+  File "/usr/lib/python3.10/json/encoder.py", line 179, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type GeneratedMedia is not JSON serializable
+ERROR 2025-07-30 10:42:38,375 log Internal Server Error: /api/get-campaign-by-id/21/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2640, in get_campaign_by_id
+    return JsonResponse(campaign_data, safe=False, status=200)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/http/response.py", line 751, in __init__
+    data = json.dumps(data, cls=encoder, **json_dumps_params)
+  File "/usr/lib/python3.10/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+  File "/usr/lib/python3.10/json/encoder.py", line 199, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.10/json/encoder.py", line 257, in iterencode
+    return _iterencode(o, 0)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/serializers/json.py", line 114, in default
+    return super().default(o)
+  File "/usr/lib/python3.10/json/encoder.py", line 179, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type GeneratedMedia is not JSON serializable
+ERROR 2025-07-30 10:42:38,429 log Internal Server Error: /api/get-campaign-by-id/21/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2640, in get_campaign_by_id
+    return JsonResponse(campaign_data, safe=False, status=200)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/http/response.py", line 751, in __init__
+    data = json.dumps(data, cls=encoder, **json_dumps_params)
+  File "/usr/lib/python3.10/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+  File "/usr/lib/python3.10/json/encoder.py", line 199, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.10/json/encoder.py", line 257, in iterencode
+    return _iterencode(o, 0)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/serializers/json.py", line 114, in default
+    return super().default(o)
+  File "/usr/lib/python3.10/json/encoder.py", line 179, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type GeneratedMedia is not JSON serializable
+ERROR 2025-07-30 10:43:21,236 log Internal Server Error: /api/get-campaign-by-id/21/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2640, in get_campaign_by_id
+    return JsonResponse(campaign_data, safe=False, status=200)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/http/response.py", line 751, in __init__
+    data = json.dumps(data, cls=encoder, **json_dumps_params)
+  File "/usr/lib/python3.10/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+  File "/usr/lib/python3.10/json/encoder.py", line 199, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.10/json/encoder.py", line 257, in iterencode
+    return _iterencode(o, 0)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/serializers/json.py", line 114, in default
+    return super().default(o)
+  File "/usr/lib/python3.10/json/encoder.py", line 179, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type GeneratedMedia is not JSON serializable
+ERROR 2025-07-30 10:43:22,046 log Internal Server Error: /api/get-campaign-by-id/21/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2640, in get_campaign_by_id
+    return JsonResponse(campaign_data, safe=False, status=200)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/http/response.py", line 751, in __init__
+    data = json.dumps(data, cls=encoder, **json_dumps_params)
+  File "/usr/lib/python3.10/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+  File "/usr/lib/python3.10/json/encoder.py", line 199, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.10/json/encoder.py", line 257, in iterencode
+    return _iterencode(o, 0)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/serializers/json.py", line 114, in default
+    return super().default(o)
+  File "/usr/lib/python3.10/json/encoder.py", line 179, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type GeneratedMedia is not JSON serializable
+ERROR 2025-07-30 11:21:23,847 log Internal Server Error: /api/get-campaign-by-id/21/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2640, in get_campaign_by_id
+    return JsonResponse(campaign_data, safe=False, status=200)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/http/response.py", line 751, in __init__
+    data = json.dumps(data, cls=encoder, **json_dumps_params)
+  File "/usr/lib/python3.10/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+  File "/usr/lib/python3.10/json/encoder.py", line 199, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.10/json/encoder.py", line 257, in iterencode
+    return _iterencode(o, 0)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/serializers/json.py", line 114, in default
+    return super().default(o)
+  File "/usr/lib/python3.10/json/encoder.py", line 179, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type GeneratedMedia is not JSON serializable
+ERROR 2025-07-30 11:21:24,840 log Internal Server Error: /api/get-campaign-by-id/21/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2640, in get_campaign_by_id
+    return JsonResponse(campaign_data, safe=False, status=200)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/http/response.py", line 751, in __init__
+    data = json.dumps(data, cls=encoder, **json_dumps_params)
+  File "/usr/lib/python3.10/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+  File "/usr/lib/python3.10/json/encoder.py", line 199, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.10/json/encoder.py", line 257, in iterencode
+    return _iterencode(o, 0)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/serializers/json.py", line 114, in default
+    return super().default(o)
+  File "/usr/lib/python3.10/json/encoder.py", line 179, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type GeneratedMedia is not JSON serializable
+ERROR 2025-07-30 11:23:43,583 log Internal Server Error: /api/get-campaign-by-id/21/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2640, in get_campaign_by_id
+    return JsonResponse(campaign_data, safe=False, status=200)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/http/response.py", line 751, in __init__
+    data = json.dumps(data, cls=encoder, **json_dumps_params)
+  File "/usr/lib/python3.10/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+  File "/usr/lib/python3.10/json/encoder.py", line 199, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.10/json/encoder.py", line 257, in iterencode
+    return _iterencode(o, 0)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/serializers/json.py", line 114, in default
+    return super().default(o)
+  File "/usr/lib/python3.10/json/encoder.py", line 179, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type GeneratedMedia is not JSON serializable
+ERROR 2025-07-30 11:23:44,314 log Internal Server Error: /api/get-campaign-by-id/21/
+Traceback (most recent call last):
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/scrolling_ai_app/views.py", line 2640, in get_campaign_by_id
+    return JsonResponse(campaign_data, safe=False, status=200)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/http/response.py", line 751, in __init__
+    data = json.dumps(data, cls=encoder, **json_dumps_params)
+  File "/usr/lib/python3.10/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+  File "/usr/lib/python3.10/json/encoder.py", line 199, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.10/json/encoder.py", line 257, in iterencode
+    return _iterencode(o, 0)
+  File "/home/hp/OptimaGeeks/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/serializers/json.py", line 114, in default
+    return super().default(o)
+  File "/usr/lib/python3.10/json/encoder.py", line 179, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type GeneratedMedia is not JSON serializable

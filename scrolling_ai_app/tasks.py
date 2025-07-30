@@ -26,8 +26,10 @@ def post_video(campaign_id):
             return
         
         payload = {
-            "campaign_id": campaign_id,
-            "selected_account_id": selected_account_id
+            'user_id': campaign.user_id,
+            'video_url': campaign.file,
+            'caption': campaign.description,
+            'selected_account_id': selected_account_id
         }
         
         print(f"Using TikTok account ID: {selected_account_id}")
