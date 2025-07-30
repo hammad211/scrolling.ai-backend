@@ -98,6 +98,36 @@ class GeneratedMedia(models.Model):
             return self.file.url
         return ""
 
+class GeneratedUGCMedia(models.Model):
+    FILE_TYPE_CHOICES = [
+        ('image', 'Image'),
+        ('video', 'Video'),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='generated_ugc_media')
+    file = models.TextField()
+    file_type = models.CharField(max_length=10, choices=FILE_TYPE_CHOICES)
+    prompt = models.TextField()
+    hook = models.TextField()
+    model = models.CharField(max_length=100, blank=True, null=True)
+    task_id = models.CharField(max_length=100, blank=True, null=True)
+    duration = models.IntegerField(blank=True, null=True)
+    style = models.CharField(max_length=100, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    aspect_ratio = models.CharField(max_length=10, blank=True, null=True)
+    status = models.CharField(max_length=100, blank=True, null=True)
+    video_url = models.TextField(blank=True, null=True)
+    image = models.ForeignKey('GeneratedUGCMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='image_ugc_references')
+
+    def __str__(self):
+        return f"{self.file_type} for {self.user.email} - {self.created_at.strftime('%Y-%m-%d %H:%M:%S')}"
+
+    @property
+    def file_url(self):
+        if self.file:
+            return self.file.url
+        return ""
+
 class DemoVideos(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='demo_videos')
     file = models.TextField()

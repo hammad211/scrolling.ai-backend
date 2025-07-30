@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos
+from .models import User, Subscription, Plan, GeneratedMedia, GeneratedUGCMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos
 from django.core.files import File
 from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
@@ -944,6 +944,62 @@ def get_all_videos(request):
 
 @csrf_exempt
 @jwt_auth_required
+def get_all_ugc_videos(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+
+        if not email:
+            return JsonResponse({"error": "Email is required"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+
+        # Initialize MinIO client
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+
+        # Get generated media videos
+        generated_videos = GeneratedUGCMedia.objects.filter(user=user, file_type='video').order_by('-created_at')
+        generated_video_list = []
+        for video in generated_videos:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, video.file)
+                generated_video_list.append({
+                    "id": video.id,
+                    "url": presigned_url,
+                    "type": "generated",
+                    "created_at": video.created_at.isoformat()
+                })
+            except Exception as e:
+                continue
+
+        # Combine all videos and sort by creation date
+        all_videos = generated_video_list
+        all_videos.sort(key=lambda x: x['created_at'], reverse=True)
+
+        return JsonResponse({
+            "videos": all_videos,
+            "summary": {
+                "generated_videos_count": len(generated_video_list),
+                "total_videos_count": len(all_videos)
+            }
+        }, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+@csrf_exempt
+@jwt_auth_required
 def upload_files(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
@@ -1793,6 +1849,100 @@ def create_ad_video(request):
     subscription.videos -= 1
     subscription.save()
     media = GeneratedMedia.objects.create(
+        user=user,
+        file_type="video",
+        status="PENDING"
+    )
+
+    try:
+        task = process_ad_video_task.delay(media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment)
+        media.task_id = task.id
+        media.save()
+        
+        return JsonResponse({
+            "message": "Video processing started",
+            "media_id": media.id,
+            "task_id": task.id
+        }, status=202)
+    except Exception as e:
+        # If task creation fails, revert the subscription deduction and delete the media
+        subscription.videos += 1
+        subscription.save()
+        media.delete()
+        
+        return JsonResponse({
+            "error": f"Failed to start video processing: {str(e)}"
+        }, status=500)
+
+def create_UGC_ad_video(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    
+    data = json.loads(request.body)
+    email = data.get("email")
+    hook = data.get("hook")
+    avatar_url = data.get("avatar_url")
+    demo_url = data.get("demo_url")
+    alignment = data.get("alignment")
+    found_demo = demo_url != ""
+
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    try:
+        subscription = Subscription.objects.get(user_id=user.id)
+        subscription_video_count = subscription.videos
+        if subscription_video_count == 0:
+            return JsonResponse({"error": "Videos limit exceeded, please upgrade subscription!"}, status=400)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+    
+    if not avatar_url and not demo_url:
+        return JsonResponse({"error": "Provide at least demo video or avatar video"}, status=400)
+
+    # Check for existing pending tasks and handle stuck tasks
+    from django.utils import timezone
+    from datetime import timedelta
+    
+    # Define timeout for stuck tasks (30 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    
+    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    stuck_tasks = GeneratedUGCMedia.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__lt=timeout_threshold
+    )
+    
+    for stuck_task in stuck_tasks:
+        stuck_task.status = "FAILED"
+        stuck_task.save()
+        print(f"Marked stuck task {stuck_task.id} as FAILED for user {user.id}")
+    
+    # Now check for truly active pending tasks (created within the last 30 minutes)
+    existing_pending_task = GeneratedUGCMedia.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__gte=timeout_threshold
+    ).first()
+    
+    if existing_pending_task:
+        # Calculate how long the task has been running
+        task_age = timezone.now() - existing_pending_task.created_at
+        minutes_running = int(task_age.total_seconds() / 60)
+        
+        return JsonResponse({
+            "error": f"There is already one video in generation. Task has been running for {minutes_running} minutes. Try again later!"
+        }, status=429)
+    
+    subscription.videos -= 1
+    subscription.save()
+    media = GeneratedUGCMedia.objects.create(
         user=user,
         file_type="video",
         status="PENDING"

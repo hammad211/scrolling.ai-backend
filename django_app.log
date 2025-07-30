@@ -312,3 +312,29 @@ Traceback (most recent call last):
   File "/usr/lib/python3.10/json/encoder.py", line 179, in default
     raise TypeError(f'Object of type {o.__class__.__name__} '
 TypeError: Object of type GeneratedMedia is not JSON serializable
+ERROR 2025-07-30 14:21:46,428 log Internal Server Error: /api/get-all-ugc-videos/
+Traceback (most recent call last):
+  File "/home/abdul/Desktop/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/abdul/Desktop/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/abdul/Desktop/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/abdul/Desktop/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/abdul/Desktop/scrolling.ai-backend/scrolling_ai_app/views.py", line 948, in get_all_ugc_videos
+    console.log("called.........")
+NameError: name 'console' is not defined
+ERROR 2025-07-30 14:21:46,503 log Internal Server Error: /api/get-all-ugc-videos/
+Traceback (most recent call last):
+  File "/home/abdul/Desktop/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/exception.py", line 55, in inner
+    response = get_response(request)
+  File "/home/abdul/Desktop/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/core/handlers/base.py", line 197, in _get_response
+    response = wrapped_callback(request, *callback_args, **callback_kwargs)
+  File "/home/abdul/Desktop/scrolling.ai-backend/venv/lib/python3.10/site-packages/django/views/decorators/csrf.py", line 65, in _view_wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/abdul/Desktop/scrolling.ai-backend/scrolling_ai_app/utils.py", line 32, in wrapper
+    return view_func(request, *args, **kwargs)
+  File "/home/abdul/Desktop/scrolling.ai-backend/scrolling_ai_app/views.py", line 948, in get_all_ugc_videos
+    console.log("called.........")
+NameError: name 'console' is not defined
