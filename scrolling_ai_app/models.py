@@ -117,6 +117,7 @@ class GeneratedUGCMedia(models.Model):
     aspect_ratio = models.CharField(max_length=10, blank=True, null=True)
     status = models.CharField(max_length=100, blank=True, null=True)
     video_url = models.TextField(blank=True, null=True)
+    temp_id = models.CharField(max_length=100, blank=True, null=True)  # Store temporary ID from frontend
     image = models.ForeignKey('GeneratedUGCMedia', on_delete=models.SET_NULL, null=True, blank=True, related_name='image_ugc_references')
 
     def __str__(self):
@@ -170,9 +171,33 @@ class Campaigns(models.Model):
         null=True
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    
+    # Keep original fields for backward compatibility
     video = models.ForeignKey(GeneratedMedia, on_delete=models.CASCADE, null=True, blank=True, related_name='video_references')
     demo = models.ForeignKey(DemoVideos, on_delete=models.CASCADE, null=True, blank=True, related_name='demo_references')
     uploaded_video = models.ForeignKey(UploadedVideos, on_delete=models.CASCADE, null=True, blank=True, related_name='uploaded_video_references')
+    
+    # Video arrays for random selection
+    ugc_videos = models.ManyToManyField(GeneratedMedia, blank=True, related_name='ugc_campaigns')
+    demo_videos = models.ManyToManyField(DemoVideos, blank=True, related_name='demo_campaigns')
+    uploaded_videos = models.ManyToManyField(UploadedVideos, blank=True, related_name='uploaded_campaigns')
+    
+    # Array to store generated video IDs for each scheduled post
+    generated_video_ids = ArrayField(
+        models.CharField(max_length=100), 
+        blank=True, 
+        null=True,
+        default=list
+    )
+    
+    # Array to store campaign-specific hooks
+    hooks = ArrayField(
+        models.CharField(max_length=500), 
+        blank=True, 
+        null=True,
+        default=list
+    )
+    
     task_id = models.CharField(max_length=100, blank=True, null=True)
     file = models.TextField()
     selected_tiktok_account = models.ForeignKey(
