@@ -132,21 +132,73 @@ def download_video(url, output_path):
             f.write(chunk)
     print(f"Downloaded to: {output_path}")
 
-def encode_video(input_path, output_path):
-    print(f"Encoding {input_path} to {output_path}")
-    subprocess.run([
-        "ffmpeg", "-y",
-        "-i", input_path,
-        "-vf", "scale=1280:720",
-        "-r", "30",
-        "-c:v", "libx264",
-        "-preset", "fast",
-        "-crf", "23",
-        "-c:a", "aac",
-        "-movflags", "+faststart",
-        output_path
-    ], check=True)
-    print(f"Encoded: {output_path}")
+def encode_video(input_path, output_path, aspect_ratio="16:9"):
+    """
+    Encode video with specified aspect ratio.
+    
+    Args:
+        input_path (str): Path to input video file
+        output_path (str): Path to output encoded video file
+        aspect_ratio (str): Aspect ratio - "16:9" for landscape, "9:16" for portrait
+    """
+    print(f"Encoding {input_path} to {output_path} with aspect ratio {aspect_ratio}")
+    
+    # Check if input file exists and has content
+    if not os.path.exists(input_path):
+        print(f"ERROR: Input file {input_path} does not exist!")
+        return False
+    
+    input_size = os.path.getsize(input_path)
+    print(f"Input file size: {input_size} bytes")
+    
+    if input_size == 0:
+        print(f"ERROR: Input file {input_path} is empty!")
+        return False
+    
+    # Set scale filter based on aspect ratio
+    if aspect_ratio == "9:16":
+        scale_filter = "scale=720:1280"  # Portrait for mobile/TikTok
+    else:
+        scale_filter = "scale=1280:720"  # Default landscape for backward compatibility
+    
+    try:
+        result = subprocess.run([
+            "ffmpeg", "-y",
+            "-i", input_path,
+            "-vf", scale_filter,
+            "-r", "30",
+            "-c:v", "libx264",
+            "-preset", "fast",
+            "-crf", "23",
+            "-c:a", "aac",
+            "-movflags", "+faststart",
+            output_path
+        ], check=True, capture_output=True, text=True)
+        
+        # Check if output file was created and has content
+        if os.path.exists(output_path):
+            output_size = os.path.getsize(output_path)
+            print(f"Output file size: {output_size} bytes")
+            
+            if output_size == 0:
+                print(f"ERROR: Output file {output_path} is empty!")
+                print(f"FFmpeg stderr: {result.stderr}")
+                return False
+            else:
+                print(f"Encoded: {output_path} ({aspect_ratio}) - {output_size} bytes")
+                return True
+        else:
+            print(f"ERROR: Output file {output_path} was not created!")
+            print(f"FFmpeg stderr: {result.stderr}")
+            return False
+            
+    except subprocess.CalledProcessError as e:
+        print(f"ERROR: FFmpeg failed with return code {e.returncode}")
+        print(f"FFmpeg stderr: {e.stderr}")
+        return False
+    except Exception as e:
+        print(f"ERROR: Unexpected error during encoding: {e}")
+        return False
 
 
 def create_concat_file(video_paths, file_path):
@@ -157,15 +209,59 @@ def create_concat_file(video_paths, file_path):
 
 def concatenate_videos(concat_file_path, output_path):
     print("Concatenating videos...")
-    subprocess.run([
-        "ffmpeg", "-y",
-        "-f", "concat",
-        "-safe", "0",
-        "-i", concat_file_path,
-        "-c", "copy",
-        output_path
-    ], check=True)
-    print(f"Final video saved to: {output_path}")
+    
+    # Check if concat file exists
+    if not os.path.exists(concat_file_path):
+        print(f"ERROR: Concat file {concat_file_path} does not exist!")
+        return False
+    
+    # Check if all input videos exist
+    with open(concat_file_path, 'r') as f:
+        video_paths = [line.strip().replace("file '", "").replace("'", "") for line in f if line.strip().startswith("file '")]
+    
+    print(f"Found {len(video_paths)} videos to concatenate:")
+    for i, path in enumerate(video_paths):
+        if os.path.exists(path):
+            size = os.path.getsize(path)
+            print(f"  {i+1}. {path} - {size} bytes")
+        else:
+            print(f"  {i+1}. {path} - FILE NOT FOUND!")
+            return False
+    
+    try:
+        result = subprocess.run([
+            "ffmpeg", "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", concat_file_path,
+            "-c", "copy",
+            output_path
+        ], check=True, capture_output=True, text=True)
+        
+        # Check if output file was created and has content
+        if os.path.exists(output_path):
+            output_size = os.path.getsize(output_path)
+            print(f"Final video size: {output_size} bytes")
+            
+            if output_size == 0:
+                print(f"ERROR: Final video {output_path} is empty!")
+                print(f"FFmpeg stderr: {result.stderr}")
+                return False
+            else:
+                print(f"Final video saved to: {output_path} - {output_size} bytes")
+                return True
+        else:
+            print(f"ERROR: Final video {output_path} was not created!")
+            print(f"FFmpeg stderr: {result.stderr}")
+            return False
+            
+    except subprocess.CalledProcessError as e:
+        print(f"ERROR: FFmpeg failed with return code {e.returncode}")
+        print(f"FFmpeg stderr: {e.stderr}")
+        return False
+    except Exception as e:
+        print(f"ERROR: Unexpected error during concatenation: {e}")
+        return False
 
 def remove_folders_and_files(user_folder):
     if os.path.exists(user_folder):
@@ -173,3 +269,25 @@ def remove_folders_and_files(user_folder):
             shutil.rmtree(user_folder)
         except Exception as e:
             print(f"Error removing folder {user_folder}: {e}")
+
+def get_video_duration(video_path):
+    """
+    Get video duration in seconds using ffprobe.
+    
+    Args:
+        video_path (str): Path to video file
+        
+    Returns:
+        int: Duration in seconds, or 0 if error
+    """
+    try:
+        result = subprocess.run([
+            "ffprobe", "-v", "quiet", "-show_entries", "format=duration", 
+            "-of", "csv=p=0", video_path
+        ], capture_output=True, text=True, check=True)
+        
+        duration = float(result.stdout.strip())
+        return int(duration)
+    except (subprocess.CalledProcessError, ValueError, FileNotFoundError) as e:
+        print(f"Error getting video duration for {video_path}: {e}")
+        return 0

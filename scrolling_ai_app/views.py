@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos
+from .models import User, Subscription, Plan, GeneratedMedia, GeneratedUGCMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos
 from django.core.files import File
 from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
@@ -41,8 +41,10 @@ import traceback
 from celery import shared_task
 import re
 import openai
-from .scheduler import schedule_post
+from .scheduler import schedule_post, cleanup_campaign_tasks
 import replicate
+from django.utils import timezone
+import pytz
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
@@ -943,6 +945,62 @@ def get_all_videos(request):
 
 @csrf_exempt
 @jwt_auth_required
+def get_all_ugc_videos(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+
+        if not email:
+            return JsonResponse({"error": "Email is required"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+
+        # Initialize MinIO client
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+
+        # Get generated media videos
+        generated_videos = GeneratedUGCMedia.objects.filter(user=user, file_type='video').order_by('-created_at')
+        generated_video_list = []
+        for video in generated_videos:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, video.file)
+                generated_video_list.append({
+                    "id": video.id,
+                    "url": presigned_url,
+                    "type": "generated",
+                    "created_at": video.created_at.isoformat()
+                })
+            except Exception as e:
+                continue
+
+        # Combine all videos and sort by creation date
+        all_videos = generated_video_list
+        all_videos.sort(key=lambda x: x['created_at'], reverse=True)
+
+        return JsonResponse({
+            "videos": all_videos,
+            "summary": {
+                "generated_videos_count": len(generated_video_list),
+                "total_videos_count": len(all_videos)
+            }
+        }, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+@csrf_exempt
+@jwt_auth_required
 def upload_files(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
@@ -1495,6 +1553,7 @@ def delete_uploaded_video(request, uploaded_video_id):
 @jwt_auth_required
 def check_video_status(request, task_id):
     try:
+        # First try to find in regular GeneratedMedia
         media = GeneratedMedia.objects.get(task_id=task_id)
         presigned_url = None
         if media.status == "SUCCEEDED":
@@ -1511,7 +1570,25 @@ def check_video_status(request, task_id):
             "video_url": presigned_url
         })
     except GeneratedMedia.DoesNotExist:
-        return JsonResponse({"error": "Media not found"}, status=404)
+        # If not found in GeneratedMedia, try GeneratedUGCMedia
+        try:
+            media = GeneratedUGCMedia.objects.get(task_id=task_id)
+            presigned_url = None
+            if media.status == "SUCCEEDED":
+                client = Minio(
+                    ENDPOINT_HETZNER,
+                    access_key=ACCESS_KEY_HETZNER,
+                    secret_key=SECRET_KEY_HETZNER,
+                    secure=True
+                )
+                presigned_url = client.presigned_get_object(BUCKET_HETZNER, media.file)
+
+            return JsonResponse({
+                "status": media.status,
+                "video_url": presigned_url
+            })
+        except GeneratedUGCMedia.DoesNotExist:
+            return JsonResponse({"error": "Media not found"}, status=404)
     
 @csrf_exempt
 @jwt_auth_required
@@ -1610,16 +1687,47 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
         media.save()
         raise self.retry(exc=e, countdown=60, max_retries=3)
 
+
 @shared_task(bind=True)
-def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, uploaded_video_id=None):
+def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, found_demo, alignment):
     try:
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-        campaign = Campaigns.objects.get(id=campaign_id)
-        user = campaign.user
+        user = User.objects.get(id=user_id)
+        media = GeneratedUGCMedia.objects.get(id=media_id)
 
-        base_dir = os.path.join(BASE_DIR, "tmp_videos", "campaigns")
+        base_dir = os.path.join(BASE_DIR, "tmp_videos", "ugc")
         user_dir = os.path.join(base_dir, str(user.id))
         os.makedirs(user_dir, exist_ok=True)
+
+        avatar_video_raw = os.path.join(user_dir, "avatar_raw.mp4")
+        avatar_video_with_text = os.path.join(user_dir, "avatar_with_text.mp4")
+        demo_video = os.path.join(user_dir, "demo.mp4")
+        encoded_avatar = os.path.join(user_dir, "encoded_avatar.mp4")
+        encoded_demo = os.path.join(user_dir, "encoded_demo.mp4")
+        concat_list_file = os.path.join(user_dir, "concat_list.txt")
+        final_video = os.path.join(user_dir, "final_output.mp4")
+
+        download_video(avatar_url, avatar_video_raw)
+
+        if hook and avatar_url:
+            print("Alignment:", alignment)
+            add_multiline_text_to_video(avatar_video_raw, avatar_video_with_text, hook, alignment)
+        else:
+            shutil.rmtree(user_dir)
+            media.status = "FAILED"
+            media.save()
+            return
+
+        if found_demo and demo_url:
+            download_video(demo_url, demo_video)
+            encode_video(avatar_video_with_text, encoded_avatar)
+            encode_video(demo_video, encoded_demo)
+            create_concat_file([encoded_avatar, encoded_demo], concat_list_file)
+            concatenate_videos(concat_list_file, final_video)
+            file_path = final_video
+        else:
+            encode_video(avatar_video_with_text, encoded_avatar)
+            file_path = encoded_avatar
 
         client = Minio(
             ENDPOINT_HETZNER,
@@ -1628,98 +1736,38 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
             secure=True
         )
 
-        video_files = []
-        encoded_files = []
-
-        # Process generated media video
-        if media_id:
-            try:
-                media = GeneratedMedia.objects.get(id=media_id)
-                media_video_path = os.path.join(user_dir, "media.mp4")
-                encoded_media = os.path.join(user_dir, "encoded_media.mp4")
-                
-                client.fget_object(BUCKET_HETZNER, media.file, media_video_path)
-                encode_video(media_video_path, encoded_media)
-                encoded_files.append(encoded_media)
-            except Exception as e:
-                print(f"Error processing generated media: {e}")
-
-        # Process demo video
-        if demo_id:
-            try:
-                demo = DemoVideos.objects.get(id=demo_id)
-                demo_video_path = os.path.join(user_dir, "demo.mp4")
-                encoded_demo = os.path.join(user_dir, "encoded_demo.mp4")
-                
-                client.fget_object(BUCKET_HETZNER, demo.file, demo_video_path)
-                encode_video(demo_video_path, encoded_demo)
-                encoded_files.append(encoded_demo)
-            except Exception as e:
-                print(f"Error processing demo video: {e}")
-
-        # Process uploaded video
-        if uploaded_video_id:
-            try:
-                uploaded_video = UploadedVideos.objects.get(id=uploaded_video_id)
-                uploaded_video_path = os.path.join(user_dir, "uploaded_video.mp4")
-                encoded_uploaded = os.path.join(user_dir, "encoded_uploaded.mp4")
-                
-                client.fget_object(BUCKET_HETZNER, uploaded_video.file, uploaded_video_path)
-                encode_video(uploaded_video_path, encoded_uploaded)
-                encoded_files.append(encoded_uploaded)
-            except Exception as e:
-                print(f"Error processing uploaded video: {e}")
-
-        # If no videos were processed successfully, fail the campaign
-        if not encoded_files:
-            campaign.status = "FAILED"
-            campaign.save()
-            remove_folders_and_files(user_dir)
-            return
-
-        # Create final video
-        if len(encoded_files) == 1:
-            # Single video, just copy it
-            final_video = encoded_files[0]
-        else:
-            # Multiple videos, concatenate them
-            concat_list_file = os.path.join(user_dir, "concat_list.txt")
-            final_video = os.path.join(user_dir, "final_output.mp4")
-            create_concat_file(encoded_files, concat_list_file)
-            concatenate_videos(concat_list_file, final_video)
-
-        # Upload to MinIO
-        timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_final.mp4"
-        object_name = f"campaigns/{user.id}/{timestamped_name}"
+        timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{os.path.basename(file_path)}"
+        object_name = f"videos/{user.id}/{timestamped_name}"
 
         if not client.bucket_exists(BUCKET_HETZNER):
-            campaign.status = "FAILED"
-            campaign.save()
-            remove_folders_and_files(user_dir)
+            media.status = "FAILED"
+            media.save()
             return
 
         client.fput_object(
             bucket_name=BUCKET_HETZNER,
             object_name=object_name,
-            file_path=final_video,
+            file_path=file_path,
             content_type="video/mp4"
         )
 
-        campaign.status = "SUCCEEDED"
-        campaign.file = object_name
-        campaign.save()
+        media.status = "SUCCEEDED"
+        media.file = object_name
+        media.save()
 
         remove_folders_and_files(user_dir)
 
     except Exception as e:
         try:
-            campaign = Campaigns.objects.get(id=campaign_id)
-            campaign.status = "FAILED"
-            campaign.save()
+            media = GeneratedUGCMedia.objects.get(id=media_id)
+            media.status = "FAILED"
+            media.save()
         except:
             pass
-        remove_folders_and_files(user_dir)
+        print(f"UGC video processing failed: {str(e)}")
         raise self.retry(exc=e, countdown=60, max_retries=3)
+
+
 
 @csrf_exempt
 @jwt_auth_required
@@ -1754,28 +1802,170 @@ def create_ad_video(request):
     if not avatar_url and not demo_url:
         return JsonResponse({"error": "Provide at least demo video or avatar video"}, status=400)
 
-    existing_pending_task = GeneratedMedia.objects.filter(user=user, status="PENDING").first()
+    # Check for existing pending tasks and handle stuck tasks
+    from django.utils import timezone
+    from datetime import timedelta
+    
+    # Define timeout for stuck tasks (30 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    
+    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    stuck_tasks = GeneratedMedia.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__lt=timeout_threshold
+    )
+    
+    for stuck_task in stuck_tasks:
+        stuck_task.status = "FAILED"
+        stuck_task.save()
+        print(f"Marked stuck task {stuck_task.id} as FAILED for user {user.id}")
+    
+    # Now check for truly active pending tasks (created within the last 30 minutes)
+    existing_pending_task = GeneratedMedia.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__gte=timeout_threshold
+    ).first()
+    
     if existing_pending_task:
+        # Calculate how long the task has been running
+        task_age = timezone.now() - existing_pending_task.created_at
+        minutes_running = int(task_age.total_seconds() / 60)
+        
         return JsonResponse({
-            "error": "There is already one video in generation. Try again later!"
+            "error": f"There is already one video in generation. Task has been running for {minutes_running} minutes. Try again later!"
         }, status=429)
+    
     subscription.videos -= 1
     subscription.save()
     media = GeneratedMedia.objects.create(
         user=user,
+        file="",  # Will be set after successful processing
         file_type="video",
+        prompt="",  # Regular videos don't use prompts, but field is required
         status="PENDING"
     )
 
-    task = process_ad_video_task.delay(media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment)
-    media.task_id = task.id
-    media.save()
+    try:
+        task = process_ad_video_task.delay(media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment)
+        media.task_id = task.id
+        media.save()
+        
+        return JsonResponse({
+            "message": "Video processing started",
+            "media_id": media.id,
+            "task_id": task.id
+        }, status=202)
+    except Exception as e:
+        # If task creation fails, revert the subscription deduction and delete the media
+        subscription.videos += 1
+        subscription.save()
+        media.delete()
+        
+        return JsonResponse({
+            "error": f"Failed to start video processing: {str(e)}"
+        }, status=500)
 
-    return JsonResponse({
-        "message": "Video processing started",
-        "media_id": media.id,
-        "task_id": task.id
-    }, status=202)
+@csrf_exempt
+def create_UGC_ad_video(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    
+    data = json.loads(request.body)
+    email = data.get("email")
+    hook = data.get("hook")
+    avatar_url = data.get("avatar_url")
+    demo_url = data.get("demo_url")
+    alignment = data.get("alignment")
+    temp_id = data.get("temp_id")  # Get temporary ID from frontend
+    found_demo = demo_url != ""
+
+    if not email:
+        return JsonResponse({"error": "Email not found"}, status=400)
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    try:
+        subscription = Subscription.objects.get(user_id=user.id)
+        subscription_video_count = subscription.videos
+        if subscription_video_count == 0:
+            return JsonResponse({"error": "Videos limit exceeded, please upgrade subscription!"}, status=400)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+    
+    if not avatar_url and not demo_url:
+        return JsonResponse({"error": "Provide at least demo video or avatar video"}, status=400)
+
+    # Check for existing pending tasks and handle stuck tasks
+    from django.utils import timezone
+    from datetime import timedelta
+    
+    # Define timeout for stuck tasks (30 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    
+    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    stuck_tasks = GeneratedUGCMedia.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__lt=timeout_threshold
+    )
+    
+    for stuck_task in stuck_tasks:
+        stuck_task.status = "FAILED"
+        stuck_task.save()
+        print(f"Marked stuck task {stuck_task.id} as FAILED for user {user.id}")
+    
+    # Now check for truly active pending tasks (created within the last 30 minutes)
+    existing_pending_task = GeneratedUGCMedia.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__gte=timeout_threshold
+    ).first()
+    
+    if existing_pending_task:
+        # Calculate how long the task has been running
+        task_age = timezone.now() - existing_pending_task.created_at
+        minutes_running = int(task_age.total_seconds() / 60)
+        
+        return JsonResponse({
+            "error": f"There is already one video in generation. Task has been running for {minutes_running} minutes. Try again later!"
+        }, status=429)
+    
+    subscription.videos -= 1
+    subscription.save()
+    media = GeneratedUGCMedia.objects.create(
+        user=user,
+        file="",  # Will be set after successful processing
+        file_type="video",
+        prompt="",  # UGC videos don't use prompts, but field is required
+        hook=hook or "",  # Set the hook from request
+        status="PENDING",
+        temp_id=temp_id  # Store the temporary ID
+    )
+
+    try:
+        task = process_ugc_video_task.delay(media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment)
+        media.task_id = task.id
+        media.save()
+        
+        return JsonResponse({
+            "message": "Video processing started",
+            "media_id": media.id,
+            "task_id": task.id
+        }, status=202)
+    except Exception as e:
+        # If task creation fails, revert the subscription deduction and delete the media
+        subscription.videos += 1
+        subscription.save()
+        media.delete()
+        
+        return JsonResponse({
+            "error": f"Failed to start video processing: {str(e)}"
+        }, status=500)
 
 @csrf_exempt
 @jwt_auth_required
@@ -2061,11 +2251,59 @@ def get_all_campaigns(request):
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
     
-    campaigns_qs = Campaigns.objects.filter(user=user).values(
-        'id', 'task_id','name', 'description', 'status', 'next_video_interval', 'created_at',
-        'product_id', 'user_id'
-    ).order_by('-created_at')
-    return JsonResponse({'campaigns': list(campaigns_qs)})
+    campaigns_qs = Campaigns.objects.filter(user=user).select_related('selected_tiktok_account').order_by('-created_at')
+    
+    campaigns_list = []
+    for campaign in campaigns_qs:
+        campaign_data = {
+            'id': campaign.id,
+            'task_id': campaign.task_id,
+            'name': campaign.name,
+            'caption': campaign.description,
+            'status': campaign.status,
+            'next_video_interval': campaign.next_video_interval,
+            'created_at': campaign.created_at,
+            'product_id': campaign.product_id,
+            'user_id': campaign.user_id,
+            'selected_tiktok_account': None
+        }
+        
+        # Add selected TikTok account information
+        if campaign.selected_tiktok_account:
+            campaign_data['selected_tiktok_account'] = {
+                'id': campaign.selected_tiktok_account.id,
+                'username': campaign.selected_tiktok_account.username,
+                'avatar_url': campaign.selected_tiktok_account.avatar_url,
+                'account': campaign.selected_tiktok_account.account
+            }
+        
+        # Add hooks information for the campaign
+        hooks_list = []
+        
+        # Prioritize campaign-specific hooks if they exist
+        if campaign.hooks:
+            for i, hook_text in enumerate(campaign.hooks):
+                hooks_list.append({
+                    'id': f"campaign_{campaign.id}_{i}",  # Use campaign-based ID for custom hooks
+                    'text': hook_text,
+                    'created_at': campaign.created_at.isoformat(),  # Use campaign creation date
+                    'source': 'campaign'
+                })
+        # Fallback to product hooks if no campaign-specific hooks
+        elif campaign.product:
+            hooks = ProductHooks.objects.filter(Products=campaign.product).order_by('-created_at')
+            for hook in hooks:
+                hooks_list.append({
+                    'id': hook.id,
+                    'text': hook.text,
+                    'created_at': hook.created_at.isoformat(),
+                    'source': 'product'
+                })
+        campaign_data['hooks'] = hooks_list
+        
+        campaigns_list.append(campaign_data)
+    
+    return JsonResponse({'campaigns': campaigns_list})
 
 @csrf_exempt
 @jwt_auth_required
@@ -2080,9 +2318,16 @@ def create_campaign(request):
 
     email = data.get('email')
     product_id = data.get('productId')
+    
+    # Accept both single IDs (for backward compatibility) and arrays
     demo_id = data.get('demoId')
     video_id = data.get('videoId')
     uploaded_video_id = data.get('uploadedVideoId')
+    
+    # Accept arrays of video IDs
+    ugc_video_ids = data.get('ugcVideoIds', [])
+    demo_video_ids = data.get('demoVideoIds', [])
+    uploaded_video_ids = data.get('uploadedVideoIds', [])
 
     if not email:
         return JsonResponse({"error": "Email not provided"}, status=400)
@@ -2097,6 +2342,7 @@ def create_campaign(request):
     except Products.DoesNotExist:
         return JsonResponse({"error": "Product not found"}, status=404)
 
+    # For backward compatibility, still check individual video IDs
     try:
         demo = DemoVideos.objects.get(id=demo_id) if demo_id else None
     except DemoVideos.DoesNotExist:
@@ -2112,11 +2358,90 @@ def create_campaign(request):
     except UploadedVideos.DoesNotExist:
         return JsonResponse({"error": "Uploaded video not found"}, status=404)
 
-    existing_pending_task = Campaigns.objects.filter(user=user, status="PENDING").first()
+    # Validate video arrays
+    ugc_videos = []
+    if ugc_video_ids:
+        ugc_videos = GeneratedMedia.objects.filter(id__in=ugc_video_ids, user=user)
+        if len(ugc_videos) != len(ugc_video_ids):
+            return JsonResponse({"error": "Some UGC videos not found"}, status=404)
+
+    demo_videos = []
+    if demo_video_ids:
+        demo_videos = DemoVideos.objects.filter(id__in=demo_video_ids, user=user)
+        if len(demo_videos) != len(demo_video_ids):
+            return JsonResponse({"error": "Some demo videos not found"}, status=404)
+
+    uploaded_videos = []
+    if uploaded_video_ids:
+        uploaded_videos = UploadedVideos.objects.filter(id__in=uploaded_video_ids, user=user)
+        if len(uploaded_videos) != len(uploaded_video_ids):
+            return JsonResponse({"error": "Some uploaded videos not found"}, status=404)
+
+    # Check for existing pending tasks and handle stuck tasks
+    from django.utils import timezone
+    from datetime import timedelta
+    
+    # Define timeout for stuck tasks (30 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    
+    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    stuck_tasks = Campaigns.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__lt=timeout_threshold
+    )
+    
+    for stuck_task in stuck_tasks:
+        stuck_task.status = "FAILED"
+        stuck_task.save()
+        print(f"Marked stuck campaign task {stuck_task.id} as FAILED for user {user.id}")
+    
+    # Now check for truly active pending tasks (created within the last 30 minutes)
+    existing_pending_task = Campaigns.objects.filter(
+        user=user, 
+        status="PENDING",
+        created_at__gte=timeout_threshold
+    ).first()
+    
     if existing_pending_task:
+        # Calculate how long the task has been running
+        task_age = timezone.now() - existing_pending_task.created_at
+        minutes_running = int(task_age.total_seconds() / 60)
+        
         return JsonResponse({
-            "error": "There is already one campaign video in generation. Try again later!"
+            "error": f"There is already one campaign video in generation. Task has been running for {minutes_running} minutes. Try again later!"
         }, status=429)
+    
+    # Get selected TikTok account from request data
+    selected_tiktok_account_id = data.get('selected_tiktok_account_id')
+    selected_tiktok_account = None
+    
+    if selected_tiktok_account_id:
+        try:
+            selected_tiktok_account = UserTikTokAccounts.objects.get(
+                id=selected_tiktok_account_id, 
+                user=user
+            )
+        except UserTikTokAccounts.DoesNotExist:
+            # If selected account doesn't exist, use user's default selected account
+            selected_tiktok_account = user.selected_account
+    
+    # If no selected account, use user's default selected account
+    if not selected_tiktok_account:
+        selected_tiktok_account = user.selected_account
+    
+    # Set next posting time to 2 minutes from now in Asia/Karachi timezone
+    
+    
+    # Get the Asia/Karachi timezone
+    karachi_tz = pytz.timezone('Asia/Karachi')
+    
+    # Get current time in Karachi timezone
+    current_time_karachi = timezone.now().astimezone(karachi_tz)
+    
+    # Add 2 minutes to current time
+    next_post_time = current_time_karachi + timedelta(minutes=2)
+    next_interval = [next_post_time.strftime("%H:%M")]
     
     campaign = Campaigns.objects.create(
         product=product,
@@ -2125,11 +2450,20 @@ def create_campaign(request):
         video=video,
         uploaded_video=uploaded_video,
         account = "No Account",
-        next_video_interval = ['12:00'],
+        next_video_interval = next_interval,
         name=data.get("name", "Untitled Campaign"),
         description=data.get("description", ""),
-        status="PENDING"
+        status="PENDING",
+        selected_tiktok_account=selected_tiktok_account
     )
+    
+    # Add video arrays to the campaign
+    if ugc_videos:
+        campaign.ugc_videos.set(ugc_videos)
+    if demo_videos:
+        campaign.demo_videos.set(demo_videos)
+    if uploaded_videos:
+        campaign.uploaded_videos.set(uploaded_videos)
 
     # Prepare task parameters - only pass valid IDs
     task_video_id = video_id if video_id else None
@@ -2137,6 +2471,7 @@ def create_campaign(request):
     task_uploaded_video_id = uploaded_video.id if uploaded_video else None
     
     try:
+        from .tasks import process_campaign_video_task
         task = process_campaign_video_task.delay(
             campaign.id, 
             task_video_id, 
@@ -2155,7 +2490,8 @@ def create_campaign(request):
     return JsonResponse({
         "message": "Video processing started",
         "campaign_id": campaign.id,
-        "task_id": task.id
+        "task_id": task.id,
+        "caption": campaign.description
     }, status=202)
 
 @csrf_exempt
@@ -2199,6 +2535,37 @@ def update_campaign(request, campaign_id):
         except UploadedVideos.DoesNotExist:
             return JsonResponse({"error": "Uploaded video not found"}, status=404)
 
+    # Handle video arrays updates
+    if 'ugcVideoIds' in data:
+        ugc_video_ids = data['ugcVideoIds']
+        if ugc_video_ids:
+            ugc_videos = GeneratedMedia.objects.filter(id__in=ugc_video_ids, user=campaign.user)
+            if len(ugc_videos) != len(ugc_video_ids):
+                return JsonResponse({"error": "Some UGC videos not found"}, status=404)
+            campaign.ugc_videos.set(ugc_videos)
+        else:
+            campaign.ugc_videos.clear()
+
+    if 'demoVideoIds' in data:
+        demo_video_ids = data['demoVideoIds']
+        if demo_video_ids:
+            demo_videos = DemoVideos.objects.filter(id__in=demo_video_ids, user=campaign.user)
+            if len(demo_videos) != len(demo_video_ids):
+                return JsonResponse({"error": "Some demo videos not found"}, status=404)
+            campaign.demo_videos.set(demo_videos)
+        else:
+            campaign.demo_videos.clear()
+
+    if 'uploadedVideoIds' in data:
+        uploaded_video_ids = data['uploadedVideoIds']
+        if uploaded_video_ids:
+            uploaded_videos = UploadedVideos.objects.filter(id__in=uploaded_video_ids, user=campaign.user)
+            if len(uploaded_videos) != len(uploaded_video_ids):
+                return JsonResponse({"error": "Some uploaded videos not found"}, status=404)
+            campaign.uploaded_videos.set(uploaded_videos)
+        else:
+            campaign.uploaded_videos.clear()
+
     if 'name' in data:
         campaign.name = data['name']
     
@@ -2207,6 +2574,21 @@ def update_campaign(request, campaign_id):
 
     if 'account' in data:
         campaign.account = data['account']
+
+    if 'selected_tiktok_account_id' in data:
+        selected_tiktok_account_id = data['selected_tiktok_account_id']
+        if selected_tiktok_account_id:
+            try:
+                selected_tiktok_account = UserTikTokAccounts.objects.get(
+                    id=selected_tiktok_account_id, 
+                    user=campaign.user
+                )
+                campaign.selected_tiktok_account = selected_tiktok_account
+            except UserTikTokAccounts.DoesNotExist:
+                return JsonResponse({"error": "Selected TikTok account not found"}, status=404)
+        else:
+            # If no account selected, use user's default selected account
+            campaign.selected_tiktok_account = campaign.user.selected_account
 
     if 'status' in data:
         if data['status'] == "RUNNING" or data['status'] == "PAUSED":
@@ -2217,6 +2599,9 @@ def update_campaign(request, campaign_id):
     if 'next_video_interval' in data:
         intervals = data['next_video_interval']
         if isinstance(intervals, list) and all(isinstance(i, str) and ':' in i for i in intervals):
+            # Clean up old scheduled tasks for this campaign before creating new ones
+            cleanup_campaign_tasks(campaign.id)
+            
             campaign.next_video_interval = intervals
             campaign.save()
 
@@ -2230,7 +2615,17 @@ def update_campaign(request, campaign_id):
             return JsonResponse({"error": "Invalid format for next_video_interval. Must be a list of time strings like ['13:00', '02:00']."}, status=400)
 
     campaign.save()
-    campaign_data = model_to_dict(campaign)
+    # Exclude ManyToMany fields that can't be JSON serialized
+    campaign_data = model_to_dict(campaign, exclude=['ugc_videos', 'demo_videos', 'uploaded_videos'])
+    
+    # Add video arrays information (serializable IDs only)
+    campaign_data['ugc_video_ids'] = list(campaign.ugc_videos.values_list('id', flat=True))
+    campaign_data['demo_video_ids'] = list(campaign.demo_videos.values_list('id', flat=True))
+    campaign_data['uploaded_video_ids'] = list(campaign.uploaded_videos.values_list('id', flat=True))
+    
+    # Change description to caption in response
+    if 'description' in campaign_data:
+        campaign_data['caption'] = campaign_data.pop('description')
     return JsonResponse(campaign_data, safe=False, status=200)
 
 @csrf_exempt
@@ -2242,7 +2637,72 @@ def get_campaign_by_id(request, campaign_id):
     try:
         presigned_url = ""
         campaign = Campaigns.objects.get(id=campaign_id)
-        campaign_data = model_to_dict(campaign)
+        # Exclude ManyToMany fields that can't be JSON serialized
+        campaign_data = model_to_dict(campaign, exclude=['ugc_videos', 'demo_videos', 'uploaded_videos'])
+        # Change description to caption in response
+        if 'description' in campaign_data:
+            campaign_data['caption'] = campaign_data.pop('description')
+        
+        # Add hooks information for the campaign
+        hooks_list = []
+        
+        # Prioritize campaign-specific hooks if they exist
+        if campaign.hooks:
+            for i, hook_text in enumerate(campaign.hooks):
+                hooks_list.append({
+                    'id': f"campaign_{campaign.id}_{i}",  # Use campaign-based ID for custom hooks
+                    'text': hook_text,
+                    'created_at': campaign.created_at.isoformat(),  # Use campaign creation date
+                    'source': 'campaign'
+                })
+        # Fallback to product hooks if no campaign-specific hooks
+        elif campaign.product:
+            hooks = ProductHooks.objects.filter(Products=campaign.product).order_by('-created_at')
+            for hook in hooks:
+                hooks_list.append({
+                    'id': hook.id,
+                    'text': hook.text,
+                    'created_at': hook.created_at.isoformat(),
+                    'source': 'product'
+                })
+        campaign_data['hooks'] = hooks_list
+        
+        # Add generated videos information
+        generated_videos_list = []
+        if campaign.generated_video_ids:
+            client = Minio(
+                ENDPOINT_HETZNER,
+                access_key=ACCESS_KEY_HETZNER,
+                secret_key=SECRET_KEY_HETZNER,
+                secure=True
+            )
+            
+            for video_id in campaign.generated_video_ids:
+                try:
+                    generated_video = GeneratedMedia.objects.get(id=video_id)
+                    video_url = ""
+                    if generated_video.status == "SUCCEEDED":
+                        video_url = client.presigned_get_object(BUCKET_HETZNER, generated_video.file)
+                    
+                    generated_videos_list.append({
+                        'id': generated_video.id,
+                        'status': generated_video.status,
+                        'url': video_url,
+                        'file': generated_video.file,
+                        'created_at': generated_video.created_at.isoformat(),
+                        'duration': generated_video.duration
+                    })
+                except GeneratedMedia.DoesNotExist:
+                    # Video might have been deleted, skip it
+                    continue
+        
+        campaign_data['generated_videos'] = generated_videos_list
+        
+        # Add video arrays information (serializable IDs only)
+        campaign_data['ugc_video_ids'] = list(campaign.ugc_videos.values_list('id', flat=True))
+        campaign_data['demo_video_ids'] = list(campaign.demo_videos.values_list('id', flat=True))
+        campaign_data['uploaded_video_ids'] = list(campaign.uploaded_videos.values_list('id', flat=True))
+        
         if campaign.status == "SUCCEEDED" or campaign.status == "RUNNING":
             client = Minio(
                 ENDPOINT_HETZNER,
@@ -2275,13 +2735,63 @@ def delete_campaign(request, campaign_id):
     
     try:
         campaign = Campaigns.objects.get(id=campaign_id)
+        
+        # Clean up all periodic tasks for this campaign before deleting
+        cleanup_campaign_tasks(campaign_id)
+        
         campaign.delete()
         return JsonResponse({"message": "Campaign deleted successfully"}, status=200)
     except Campaigns.DoesNotExist:
         return JsonResponse({"error": "Campaign not found for this user"}, status=404)
     
+def get_tiktok_access_token(user, selected_account_id=None):
+    """
+    Get TikTok access token for a user and selected account
+    """
+    print(f"Getting TikTok access token for user {user.id}, selected_account_id: {selected_account_id}")
+    
+    if selected_account_id:
+        try:
+            account = UserTikTokAccounts.objects.get(id=selected_account_id, user=user)
+            print(f"Found specific account: {account.username} (ID: {account.id})")
+            return account.access_token, account
+        except UserTikTokAccounts.DoesNotExist:
+            print(f"Selected account ID {selected_account_id} not found for user {user.id}")
+            return None, None
+    
+    # If no specific account selected, use user's default selected account
+    if user.selected_account:
+        print(f"Using user's default selected account: {user.selected_account.username} (ID: {user.selected_account.id})")
+        return user.selected_account.access_token, user.selected_account
+    
+    # Fallback to first available account
+    try:
+        account = UserTikTokAccounts.objects.filter(user=user).first()
+        if account:
+            print(f"Using first available account: {account.username} (ID: {account.id})")
+            return account.access_token, account
+        else:
+            print(f"No TikTok accounts found for user {user.id}")
+            return None, None
+    except UserTikTokAccounts.DoesNotExist:
+        print(f"No TikTok accounts found for user {user.id}")
+        return None, None
+
 @csrf_exempt
 def post_video(request):
+    """
+    Post a video to TikTok.
+    
+    Parameters:
+    - email or user_id: User identification
+    - video_id or video_url: Video to post
+    - caption: Video caption
+    - selected_account_id: (Optional) Specific TikTok account to use for this post
+      If not provided, uses user's default selected_account
+      
+    IMPORTANT: This endpoint does NOT update the user's default selected account.
+    To change the default account, use the update_selected_account endpoint.
+    """
     try:
         data = json.loads(request.body)
     except json.JSONDecodeError:
@@ -2292,6 +2802,8 @@ def post_video(request):
     user_id = data.get('user_id')
     video_id = data.get('video_id', None)
     video_url = data.get('video_url', None)
+    selected_account_id = data.get('selected_account_id', None)
+    
     if not email:
         if user_id:
             try:
@@ -2317,18 +2829,19 @@ def post_video(request):
         except GeneratedMedia.DoesNotExist:
             return JsonResponse({"error": "Video id not found"}, status=404)
 
-    try:
-        account = UserTikTokAccounts.objects.filter(user=user).last()
-    except UserTikTokAccounts.DoesNotExist:
-        return JsonResponse({"error": "No Tiktok account found"}, status=404)
+    # Get TikTok access token using the helper function
+    ACCESS_TOKEN, account = get_tiktok_access_token(user, selected_account_id)
     
-    ACCESS_TOKEN = account.access_token
-    print("VIdeo Url", video_url)
+    if not ACCESS_TOKEN or not account:
+        return JsonResponse({"error": "No TikTok account found or invalid account selected"}, status=404)
+    
+    print(f"Using TikTok account: {account.username} (ID: {account.id})")
+    print("Video Url", video_url)
     print("Video ID:",video_id )
     print("Email:", email)
     print("User:", user.id)
     # Setup local path
-    user_folder = os.path.join(settings.MEDIA_ROOT, str(user_id), "video")
+    user_folder = os.path.join(settings.MEDIA_ROOT, str(user.id), "video")
     os.makedirs(user_folder, exist_ok=True)
     local_video_path = os.path.join(user_folder, os.path.basename(video_url))
 
@@ -2374,11 +2887,13 @@ def post_video(request):
         }
     }
 
-    response = requests.post(url, headers=headers, json=payload)
-    if response.ok:
+    init_response = requests.post(url, headers=headers, json=payload)
+    upload_response = None  # Initialize upload_response
+    
+    if init_response.ok:
         print("✅ Video publish initiated.")
-        print(json.dumps(response.json(), indent=2))
-        result = response.json()
+        print(json.dumps(init_response.json(), indent=2))
+        result = init_response.json()
         # === Get video file size ===
         video_size = os.path.getsize(local_video_path)
 
@@ -2392,31 +2907,211 @@ def post_video(request):
         # === Read binary data and upload ===
         with open(local_video_path, "rb") as f:
             print(f"Uploading {local_video_path} to TikTok ({video_size} bytes)...")
-            response = requests.put(result['data']['upload_url'], headers=headers, data=f)
+            upload_response = requests.put(result['data']['upload_url'], headers=headers, data=f)
 
-        if response.ok:
+        if upload_response.ok:
             print("Upload successful!")
+            result = {"message": "Video uploaded successfully to TikTok"}
         else:
             print("Upload failed")
-            print(f"Status Code: {response.status_code}")
-            print(response.text or response.content or response.reason)
+            print(f"Status Code: {upload_response.status_code}")
+            print(upload_response.text or upload_response.content or upload_response.reason)
+            result = {
+                "error": "Failed to upload video to TikTok",
+                "status_code": upload_response.status_code,
+                "details": upload_response.text or upload_response.reason
+            }
     else:
         TikTokUploadHistory.objects.create(
             user_id=user.id,
             video_id=video_id
         )
         print("Failed to publish video.")
-        print(response.status_code)
-        print(response.text)
+        print(init_response.status_code)
+        print(init_response.text)
         result = {
             "error": "Failed to publish video.",
-            "status_code": response.status_code,
-            "details": response.text
+            "status_code": init_response.status_code,
+            "details": init_response.text
         }
 
     shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
 
-    return JsonResponse(result, status=200 if response.ok else 500)
+    # Determine success based on upload response if publish was successful, otherwise based on init response
+    success = init_response.ok and (upload_response.ok if upload_response else False)
+    return JsonResponse(result, status=200 if success else 500)
+
+
+@csrf_exempt
+def post_ugc_video(request):
+    """
+    Post a UGC video directly to TikTok.
+    
+    Parameters:
+    - email: User identification
+    - ugc_video_id: UGC video ID from GeneratedUGCMedia
+    - caption: Video caption
+    - selected_account_id: (Optional) Specific TikTok account to use for this post
+      If not provided, uses user's default selected_account
+    """
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+        
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+    
+    email = data.get('email')
+    caption = data.get('caption')
+    ugc_video_id = data.get('ugc_video_id')
+    selected_account_id = data.get('selected_account_id', None)
+    
+    if not email:
+        return JsonResponse({"error": "Email is required"}, status=400)
+        
+    if not ugc_video_id:
+        return JsonResponse({"error": "UGC video ID is required"}, status=400)
+    
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    # Check if ugc_video_id looks like a temporary ID (starts with 'temp-')
+    if isinstance(ugc_video_id, str) and ugc_video_id.startswith('temp-'):
+        # Try to find the UGC video by temp_id
+        try:
+            ugc_video = GeneratedUGCMedia.objects.get(temp_id=ugc_video_id, user=user)
+        except GeneratedUGCMedia.DoesNotExist:
+            return JsonResponse({"error": "UGC video not found or doesn't belong to user"}, status=404)
+    else:
+        # Try to find by numeric ID
+        try:
+            ugc_video = GeneratedUGCMedia.objects.get(id=ugc_video_id, user=user)
+        except GeneratedUGCMedia.DoesNotExist:
+            return JsonResponse({"error": "UGC video not found or doesn't belong to user"}, status=404)
+    
+    if ugc_video.status != "SUCCEEDED":
+        return JsonResponse({"error": f"UGC video is not ready for posting. Status: {ugc_video.status}"}, status=400)
+    
+    if not ugc_video.file:
+        return JsonResponse({"error": "UGC video file not found"}, status=400)
+
+    # Get TikTok access token using the helper function
+    ACCESS_TOKEN, account = get_tiktok_access_token(user, selected_account_id)
+    
+    if not ACCESS_TOKEN or not account:
+        return JsonResponse({"error": "No TikTok account found or invalid account selected"}, status=404)
+    
+    print(f"Using TikTok account: {account.username} (ID: {account.id})")
+    print("UGC Video File:", ugc_video.file)
+    print("UGC Video ID:", ugc_video_id)
+    print("Email:", email)
+    print("User:", user.id)
+    
+    # Setup local path
+    user_folder = os.path.join(settings.MEDIA_ROOT, str(user.id), "ugc_video")
+    os.makedirs(user_folder, exist_ok=True)
+    local_video_path = os.path.join(user_folder, os.path.basename(ugc_video.file))
+
+    # Download video from Hetzner (MinIO)
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+
+    try:
+        client.fget_object(BUCKET_HETZNER, ugc_video.file, local_video_path)
+    except Exception as e:
+        return JsonResponse({"error": f"Failed to download UGC video: {str(e)}"}, status=500)
+
+    # Calculate video size
+    video_size = os.path.getsize(local_video_path)
+    chunk_size = video_size
+    total_chunk_count = 1
+
+    # TikTok publish init
+    url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+    headers = {
+        "Authorization": f"Bearer {ACCESS_TOKEN}",
+        "Content-Type": "application/json"
+    }
+    payload = {
+        "post_info": {
+            "title": caption if caption else "#video",
+            "privacy_level": "SELF_ONLY",
+            "disable_duet": False,
+            "disable_comment": True,
+            "disable_stitch": False,
+            "video_cover_timestamp_ms": 1000
+        },
+        "source_info": {
+            "source": "FILE_UPLOAD",
+            "video_size": video_size,
+            "chunk_size": chunk_size,
+            "total_chunk_count": total_chunk_count
+        }
+    }
+
+    init_response = requests.post(url, headers=headers, json=payload)
+    upload_response = None
+    
+    if init_response.ok:
+        print("✅ UGC Video publish initiated.")
+        print(json.dumps(init_response.json(), indent=2))
+        result = init_response.json()
+        
+        # Prepare headers for upload
+        headers = {
+            "Content-Range": f"bytes 0-{video_size - 1}/{video_size}",
+            "Content-Length": str(video_size),
+            "Content-Type": "video/mp4"
+        }
+
+        # Read binary data and upload
+        with open(local_video_path, 'rb') as f:
+            print(f"Uploading UGC video {local_video_path} to TikTok ({video_size} bytes)...")
+            upload_response = requests.put(result['data']['upload_url'], headers=headers, data=f)
+
+        if upload_response.ok:
+            print("UGC Video upload successful!")
+            
+            # Record successful upload
+            TikTokUploadHistory.objects.create(
+                user_id=user.id,
+                video_id=ugc_video_id
+            )
+            
+            result = {"message": "UGC video uploaded successfully to TikTok"}
+        else:
+            print("UGC Video upload failed")
+            print(f"Status Code: {upload_response.status_code}")
+            print(upload_response.text or upload_response.content or upload_response.reason)
+            result = {
+                "error": "Failed to upload UGC video to TikTok",
+                "status_code": upload_response.status_code,
+                "details": upload_response.text or upload_response.reason
+            }
+    else:
+        print("Failed to publish UGC video.")
+        print(init_response.status_code)
+        print(init_response.text)
+        result = {
+            "error": "Failed to publish UGC video.",
+            "status_code": init_response.status_code,
+            "details": init_response.text
+        }
+
+    # Cleanup local files
+    shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+
+    # Determine success
+    success = init_response.ok and (upload_response.ok if upload_response else False)
+    return JsonResponse(result, status=200 if success else 500)
+
 
 @csrf_exempt
 def add_accounts(request):
@@ -2491,6 +3186,18 @@ def get_all_accounts(request):
 
 @csrf_exempt
 def update_selected_account(request):
+    """
+    Update the user's DEFAULT selected TikTok account.
+    This should ONLY be called when the user wants to change their default account preference.
+    
+    DO NOT call this endpoint when:
+    - Posting a single video with a specific account (use selected_account_id in post_video instead)
+    - Creating a campaign with a specific account (use selected_tiktok_account_id in create_campaign)
+    
+    This endpoint affects:
+    - Future campaigns that don't specify a selected_tiktok_account_id
+    - Single posts that don't specify a selected_account_id
+    """
     try:
         data = json.loads(request.body)
         email = data.get("email")
@@ -2509,9 +3216,699 @@ def update_selected_account(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "TikTok Account not found"}, status=404)
         
-        user.selected_tiktok_account = account
+        user.selected_account = account
         user.save()
         return JsonResponse({"message": "TikTok account changed successfully"}, status=200)
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
+
+
+
+@csrf_exempt
+@jwt_auth_required
+def get_campaign_details_with_account(request, campaign_id):
+    if request.method != "GET":
+        return JsonResponse({"error": "Only GET method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+        campaign_data = model_to_dict(campaign)
+        # Change description to caption in response
+        if 'description' in campaign_data:
+            campaign_data['caption'] = campaign_data.pop('description')
+        
+        # Add selected TikTok account information
+        selected_account_data = None
+        if campaign.selected_tiktok_account:
+            selected_account_data = {
+                "id": campaign.selected_tiktok_account.id,
+                "username": campaign.selected_tiktok_account.username,
+                "avatar_url": campaign.selected_tiktok_account.avatar_url,
+                "account": campaign.selected_tiktok_account.account
+            }
+        
+        campaign_data['selected_tiktok_account'] = selected_account_data
+        
+        # Add hooks information for the campaign
+        hooks_list = []
+        
+        # Prioritize campaign-specific hooks if they exist
+        if campaign.hooks:
+            for i, hook_text in enumerate(campaign.hooks):
+                hooks_list.append({
+                    'id': f"campaign_{campaign.id}_{i}",  # Use campaign-based ID for custom hooks
+                    'text': hook_text,
+                    'created_at': campaign.created_at.isoformat(),  # Use campaign creation date
+                    'source': 'campaign'
+                })
+        # Fallback to product hooks if no campaign-specific hooks
+        elif campaign.product:
+            hooks = ProductHooks.objects.filter(Products=campaign.product).order_by('-created_at')
+            for hook in hooks:
+                hooks_list.append({
+                    'id': hook.id,
+                    'text': hook.text,
+                    'created_at': hook.created_at.isoformat(),
+                    'source': 'product'
+                })
+        campaign_data['hooks'] = hooks_list
+        
+        # Add video URL if available
+        presigned_url = ""
+        if campaign.status == "SUCCEEDED" or campaign.status == "RUNNING":
+            client = Minio(
+                ENDPOINT_HETZNER,
+                access_key=ACCESS_KEY_HETZNER,
+                secret_key=SECRET_KEY_HETZNER,
+                secure=True
+            )
+            presigned_url = client.presigned_get_object(BUCKET_HETZNER, campaign.file)
+        campaign_data['url'] = presigned_url
+        
+        return JsonResponse(campaign_data, safe=False, status=200)
+        
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+
+@csrf_exempt
+@jwt_auth_required
+def get_campaign_captions(request, campaign_id):
+    """
+    Purpose: Fetch existing captions for the campaign
+    Response: { captions: string[] }
+    """
+    if request.method != "GET":
+        return JsonResponse({"error": "Only GET method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+        
+        # Split description into captions array (assuming descriptions are separated by newlines or similar)
+        # If description is a single caption, return it as a single-item array
+        captions = []
+        if campaign.description:
+            # Split by newlines and filter out empty strings
+            captions = [caption.strip() for caption in campaign.description.split('\n') if caption.strip()]
+            # If no newlines found, treat the entire description as a single caption
+            if not captions and campaign.description.strip():
+                captions = [campaign.description.strip()]
+        
+        return JsonResponse({"captions": captions}, status=200)
+        
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+
+@csrf_exempt
+@jwt_auth_required
+def update_campaign_caption(request, campaign_id):
+    """
+    Save the caption and update the campaign.
+    Caption is same as from the create-campaign response field which is "description"
+    """
+    if request.method != "PATCH":
+        return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    # Update caption (which maps to description field)
+    if 'caption' in data:
+        # Keep previous caption and add the new one
+        if campaign.description:
+            campaign.description = campaign.description + "\n" + data['caption']
+        else:
+            campaign.description = data['caption']
+        campaign.save()
+        
+        return JsonResponse({
+            "message": "Caption updated successfully",
+            "caption": campaign.description
+        }, status=200)
+    else:
+        return JsonResponse({"error": "Caption field is required"}, status=400)
+
+
+@csrf_exempt
+@jwt_auth_required
+def delete_campaign_caption(request, campaign_id):
+    """
+    Delete a specific caption for the campaign by index or caption text
+    """
+    if request.method != "DELETE":
+        return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    if not campaign.description:
+        return JsonResponse({"error": "No captions to delete"}, status=400)
+
+    # Split captions into array
+    captions = [caption.strip() for caption in campaign.description.split('\n') if caption.strip()]
+    
+    if not captions:
+        return JsonResponse({"error": "No captions to delete"}, status=400)
+
+    # Check if index is provided
+    if 'index' in data:
+        caption_index = data['index']
+        if 0 <= caption_index < len(captions):
+            deleted_caption = captions.pop(caption_index)
+            # Update campaign description with remaining captions
+            campaign.description = '\n'.join(captions)
+            campaign.save()
+            
+            return JsonResponse({
+                "message": "Caption deleted successfully",
+                "deleted_caption": deleted_caption,
+                "remaining_captions": captions
+            }, status=200)
+        else:
+            return JsonResponse({"error": "Invalid caption index"}, status=400)
+    
+    # Check if caption text is provided
+    elif 'caption' in data:
+        caption_to_delete = data['caption']
+        if caption_to_delete in captions:
+            captions.remove(caption_to_delete)
+            # Update campaign description with remaining captions
+            campaign.description = '\n'.join(captions)
+            campaign.save()
+            
+            return JsonResponse({
+                "message": "Caption deleted successfully",
+                "deleted_caption": caption_to_delete,
+                "remaining_captions": captions
+            }, status=200)
+        else:
+            return JsonResponse({"error": "Caption not found"}, status=404)
+    
+    else:
+        return JsonResponse({"error": "Either 'index' or 'caption' field is required"}, status=400)
+
+
+@csrf_exempt
+@jwt_auth_required
+def update_demo_campaign(request, campaign_id):
+    """
+    Update campaign with new demo and regenerate video
+    """
+    if request.method != "PATCH":
+        return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    demo_id = data.get('demoId')
+    if not demo_id:
+        return JsonResponse({"error": "Demo ID is required"}, status=400)
+
+    # Validate demo exists
+    try:
+        new_demo = DemoVideos.objects.get(id=demo_id)
+    except DemoVideos.DoesNotExist:
+        return JsonResponse({"error": "Demo not found"}, status=404)
+
+    # Check if the same demo is already used
+    if campaign.demo and campaign.demo.id == demo_id:
+        return JsonResponse({
+            "message": "This demo is already used in this campaign",
+            "campaign_id": campaign.id,
+            "demo_id": demo_id,
+            "status": "no_change"
+        }, status=200)
+
+    # Check for existing pending tasks and handle stuck tasks
+    from django.utils import timezone
+    from datetime import timedelta
+    
+    # Define timeout for stuck tasks (30 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    
+    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    stuck_tasks = Campaigns.objects.filter(
+        user=campaign.user, 
+        status="PENDING",
+        created_at__lt=timeout_threshold
+    )
+    
+    if stuck_tasks.exists():
+        stuck_tasks.update(status="FAILED")
+        print(f"Marked {stuck_tasks.count()} stuck tasks as failed")
+    
+    # Check if user has any active pending tasks for campaigns
+    active_pending_task = Campaigns.objects.filter(
+        user=campaign.user, 
+        status="PENDING",
+        created_at__gte=timeout_threshold
+    ).exclude(id=campaign.id).first()
+    
+    if active_pending_task:
+        # Calculate how long the task has been running
+        task_age = timezone.now() - active_pending_task.created_at
+        minutes_running = int(task_age.total_seconds() / 60)
+        
+        return JsonResponse({
+            "error": f"There is already one campaign video in generation. Task has been running for {minutes_running} minutes. Try again later!"
+        }, status=429)
+
+    # Update campaign with new demo
+    campaign.demo = new_demo
+    campaign.status = "PENDING"
+    campaign.save()
+
+    # Prepare task parameters - maintain existing video and uploaded_video if they exist
+    task_video_id = campaign.video.id if campaign.video else None
+    task_demo_id = new_demo.id
+    task_uploaded_video_id = campaign.uploaded_video.id if campaign.uploaded_video else None
+    
+    try:
+        # Start the video processing task
+        task = process_campaign_video_task.delay(
+            campaign.id, 
+            task_video_id, 
+            task_demo_id,
+            task_uploaded_video_id
+        )
+        campaign.task_id = task.id
+        campaign.save()
+        
+        return JsonResponse({
+            "message": "Demo updated and video processing started",
+            "campaign_id": campaign.id,
+            "task_id": task.id,
+            "demo_id": demo_id,
+            "status": "processing"
+        }, status=202)
+        
+    except Exception as e:
+        # If task creation fails, revert the demo change
+        campaign.status = "FAILED"
+        campaign.save()
+        return JsonResponse({
+            "error": f"Failed to start video processing: {str(e)}"
+        }, status=500)
+
+
+@csrf_exempt
+@jwt_auth_required
+def update_uploaded_video_campaign(request, campaign_id):
+    """
+    Update campaign with selected UGC and uploaded videos for array-based processing
+    """
+    if request.method != "PATCH":
+        return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    # Get video arrays from request
+    ugc_video_ids = data.get('ugcVideoIds', [])
+    uploaded_video_ids = data.get('uploadedVideoIds', [])
+    
+    # Check for existing pending tasks and handle stuck tasks
+    from django.utils import timezone
+    from datetime import timedelta
+    
+    # Define timeout for stuck tasks (30 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    
+    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    stuck_tasks = Campaigns.objects.filter(
+        user=campaign.user, 
+        status="PENDING",
+        created_at__lt=timeout_threshold
+    )
+    
+    if stuck_tasks.exists():
+        stuck_tasks.update(status="FAILED")
+        print(f"Marked {stuck_tasks.count()} stuck tasks as failed")
+    
+    # Check if user has any active pending tasks for campaigns
+    active_pending_task = Campaigns.objects.filter(
+        user=campaign.user, 
+        status="PENDING",
+        created_at__gte=timeout_threshold
+    ).exclude(id=campaign.id).first()
+    
+    if active_pending_task:
+        # Calculate how long the task has been running
+        task_age = timezone.now() - active_pending_task.created_at
+        minutes_running = int(task_age.total_seconds() / 60)
+        
+        return JsonResponse({
+            "error": f"There is already one campaign video in generation. Task has been running for {minutes_running} minutes. Try again later!"
+        }, status=429)
+
+    # Update UGC video arrays
+    if ugc_video_ids:
+        try:
+            ugc_videos = GeneratedMedia.objects.filter(id__in=ugc_video_ids, user=campaign.user, file_type='video')
+            if len(ugc_videos) != len(ugc_video_ids):
+                return JsonResponse({"error": "Some UGC videos not found or don't belong to user"}, status=404)
+            campaign.ugc_videos.set(ugc_videos)
+        except Exception as e:
+            return JsonResponse({"error": f"Error updating UGC videos: {str(e)}"}, status=400)
+    else:
+        # Clear UGC videos if empty array is provided
+        campaign.ugc_videos.clear()
+
+    # Update uploaded video arrays
+    if uploaded_video_ids:
+        try:
+            uploaded_videos = UploadedVideos.objects.filter(id__in=uploaded_video_ids, user=campaign.user)
+            if len(uploaded_videos) != len(uploaded_video_ids):
+                return JsonResponse({"error": "Some uploaded videos not found or don't belong to user"}, status=404)
+            campaign.uploaded_videos.set(uploaded_videos)
+        except Exception as e:
+            return JsonResponse({"error": f"Error updating uploaded videos: {str(e)}"}, status=400)
+    else:
+        # Clear uploaded videos if empty array is provided
+        campaign.uploaded_videos.clear()
+
+    # Save campaign changes
+    campaign.save()
+    
+    # Generate response with updated video arrays information
+    updated_ugc_ids = list(campaign.ugc_videos.values_list('id', flat=True))
+    updated_uploaded_ids = list(campaign.uploaded_videos.values_list('id', flat=True))
+    
+    return JsonResponse({
+        "message": "Campaign video arrays updated successfully",
+        "campaign_id": campaign.id,
+        "updated_video_arrays": {
+            "ugc_video_ids": updated_ugc_ids,
+            "uploaded_video_ids": updated_uploaded_ids
+        },
+        "status": "updated"
+    }, status=200)
+
+
+@csrf_exempt
+@jwt_auth_required
+def get_campaign_hooks(request, campaign_id):
+    """
+    Get hooks available for the campaign - uses the same logic as get_campaign_by_id
+    Response: { hooks: [{ id: int, text: string, created_at: datetime }] }
+    """
+    if request.method != "GET":
+        return JsonResponse({"error": "Only GET method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    # Use the same hooks logic as get_campaign_by_id to ensure consistency
+    hooks_list = []
+    
+    # Prioritize campaign-specific hooks if they exist
+    if campaign.hooks:
+        for i, hook_text in enumerate(campaign.hooks):
+            hooks_list.append({
+                'id': f"campaign_{campaign.id}_{i}",  # Use campaign-based ID for custom hooks
+                'text': hook_text,
+                'created_at': campaign.created_at.isoformat(),  # Use campaign creation date
+                'source': 'campaign'
+            })
+    # Fallback to product hooks if no campaign-specific hooks
+    elif campaign.product:
+        hooks = ProductHooks.objects.filter(Products=campaign.product).order_by('-created_at')
+        for hook in hooks:
+            hooks_list.append({
+                'id': hook.id,
+                'text': hook.text,
+                'created_at': hook.created_at.isoformat(),
+                'source': 'product'
+            })
+    
+    return JsonResponse({
+        "hooks": hooks_list,
+        "campaign_id": campaign.id,
+        "product_id": campaign.product.id if campaign.product else None,
+        "product_name": campaign.product.name if campaign.product else None,
+        "total_hooks": len(hooks_list)
+    }, status=200)
+
+@csrf_exempt
+@jwt_auth_required
+def update_campaign_hooks(request, campaign_id):
+    """
+    Update hooks for a specific campaign
+    Request body: { hooks: [string, string, ...] }
+    Response: { message: string, hooks: [string, ...], total_hooks: int }
+    """
+    if request.method != "PUT" and request.method != "POST":
+        return JsonResponse({"error": "Only PUT/POST method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+
+    try:
+        data = json.loads(request.body)
+        hooks = data.get('hooks', [])
+        
+        # Validate hooks data
+        if not isinstance(hooks, list):
+            return JsonResponse({"error": "Hooks must be a list"}, status=400)
+        
+        # Filter out empty hooks and validate length
+        filtered_hooks = []
+        for hook in hooks:
+            if isinstance(hook, str) and hook.strip():
+                if len(hook.strip()) > 500:
+                    return JsonResponse({"error": f"Hook text too long (max 500 characters): '{hook[:50]}...'"}, status=400)
+                filtered_hooks.append(hook.strip())
+        
+        # Update campaign hooks
+        campaign.hooks = filtered_hooks
+        campaign.save()
+        
+        return JsonResponse({
+            "message": "Campaign hooks updated successfully",
+            "campaign_id": campaign.id,
+            "hooks": campaign.hooks,
+            "total_hooks": len(campaign.hooks)
+        }, status=200)
+        
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON data"}, status=400)
+    except Exception as e:
+        return JsonResponse({"error": f"Failed to update hooks: {str(e)}"}, status=500)
+
+@shared_task(bind=True)
+def test_task(self, campaign_id):
+    """Simple test task to verify Celery execution"""
+    try:
+        from .models import Campaigns
+        campaign = Campaigns.objects.get(id=campaign_id)
+        campaign.status = "TEST_SUCCESS"
+        campaign.save()
+        return "Test task completed successfully"
+    except Exception as e:
+        return f"Test task failed: {str(e)}"
+
+@csrf_exempt
+@jwt_auth_required
+def get_campaign_videos(request, campaign_id):
+    """Get all available UGC and uploaded videos and selected videos for a specific campaign"""
+    if request.method != "GET":
+        return JsonResponse({"error": "Only GET method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+    
+    user = campaign.user
+    
+    # Get all available UGC videos for the user (same as get-all-videos API)
+    all_ugc_videos = GeneratedMedia.objects.filter(user=user, file_type='video').values(
+        'id', 'file', 'created_at', 'duration'
+    )
+    
+    # Get all available uploaded videos for the user
+    all_uploaded_videos = UploadedVideos.objects.filter(user=user).values(
+        'id', 'file', 'created_at'
+    )
+    
+    # Get selected videos in this campaign
+    selected_ugc_ids = list(campaign.ugc_videos.values_list('id', flat=True))
+    selected_uploaded_ids = list(campaign.uploaded_videos.values_list('id', flat=True))
+    
+    # Generate presigned URLs for all videos
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+    
+    # Add presigned URLs to UGC videos
+    ugc_videos_with_urls = []
+    for video in all_ugc_videos:
+        try:
+            presigned_url = client.presigned_get_object(BUCKET_HETZNER, video['file'])
+            ugc_videos_with_urls.append({
+                'id': video['id'],
+                'file': video['file'],
+                'url': presigned_url,
+                'created_at': video['created_at'].isoformat(),
+                'duration': video['duration'],
+                'selected': video['id'] in selected_ugc_ids
+            })
+        except Exception as e:
+            print(f"Error generating URL for UGC video {video['id']}: {e}")
+            ugc_videos_with_urls.append({
+                'id': video['id'],
+                'file': video['file'],
+                'url': '',
+                'created_at': video['created_at'].isoformat(),
+                'duration': video['duration'],
+                'selected': video['id'] in selected_ugc_ids
+            })
+    
+    # Add presigned URLs to uploaded videos
+    uploaded_videos_with_urls = []
+    for video in all_uploaded_videos:
+        try:
+            presigned_url = client.presigned_get_object(BUCKET_HETZNER, video['file'])
+            uploaded_videos_with_urls.append({
+                'id': video['id'],
+                'file': video['file'],
+                'url': presigned_url,
+                'created_at': video['created_at'].isoformat(),
+                'selected': video['id'] in selected_uploaded_ids
+            })
+        except Exception as e:
+            print(f"Error generating URL for uploaded video {video['id']}: {e}")
+            uploaded_videos_with_urls.append({
+                'id': video['id'],
+                'file': video['file'],
+                'url': '',
+                'created_at': video['created_at'].isoformat(),
+                'selected': video['id'] in selected_uploaded_ids
+            })
+    
+
+    
+    response_data = {
+        'campaign_id': campaign.id,
+        'campaign_name': campaign.name,
+        'ugc_videos': {
+            'total_count': len(ugc_videos_with_urls),
+            'selected_count': len(selected_ugc_ids),
+            'videos': ugc_videos_with_urls
+        },
+        'uploaded_videos': {
+            'total_count': len(uploaded_videos_with_urls),
+            'selected_count': len(selected_uploaded_ids),
+            'videos': uploaded_videos_with_urls
+        },
+        'selected_video_ids': {
+            'ugc_video_ids': selected_ugc_ids,
+            'uploaded_video_ids': selected_uploaded_ids
+        }
+    }
+    
+    return JsonResponse(response_data, safe=False, status=200)
+
+@csrf_exempt
+@jwt_auth_required
+def get_campaign_demo_videos(request, campaign_id):
+    """Get all available demo videos and selected demo videos for a specific campaign"""
+    if request.method != "GET":
+        return JsonResponse({"error": "Only GET method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+    
+    user = campaign.user
+    
+    # Get all available demo videos for the user
+    all_demo_videos = DemoVideos.objects.filter(user=user).values(
+        'id', 'file', 'created_at'
+    )
+    
+    # Get selected demo videos in this campaign
+    selected_demo_ids = list(campaign.demo_videos.values_list('id', flat=True))
+    
+    # Generate presigned URLs for all demo videos
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+    
+    # Add presigned URLs to demo videos
+    demo_videos_with_urls = []
+    for video in all_demo_videos:
+        try:
+            presigned_url = client.presigned_get_object(BUCKET_HETZNER, video['file'])
+            demo_videos_with_urls.append({
+                'id': video['id'],
+                'file': video['file'],
+                'url': presigned_url,
+                'created_at': video['created_at'].isoformat(),
+                'selected': video['id'] in selected_demo_ids
+            })
+        except Exception as e:
+            print(f"Error generating URL for demo video {video['id']}: {e}")
+            demo_videos_with_urls.append({
+                'id': video['id'],
+                'file': video['file'],
+                'url': '',
+                'created_at': video['created_at'].isoformat(),
+                'selected': video['id'] in selected_demo_ids
+            })
+    
+    response_data = {
+        'campaign_id': campaign.id,
+        'campaign_name': campaign.name,
+        'demo_videos': {
+            'total_count': len(demo_videos_with_urls),
+            'selected_count': len(selected_demo_ids),
+            'videos': demo_videos_with_urls
+        },
+        'selected_video_ids': {
+            'demo_video_ids': selected_demo_ids
+        }
+    }
+    
+    return JsonResponse(response_data, safe=False, status=200)
