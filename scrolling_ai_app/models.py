@@ -171,6 +171,7 @@ class Campaigns(models.Model):
         null=True
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    last_posted_at = models.DateTimeField(null=True, blank=True, help_text="Timestamp of the last successful post")
     
     # Keep original fields for backward compatibility
     video = models.ForeignKey(GeneratedMedia, on_delete=models.CASCADE, null=True, blank=True, related_name='video_references')

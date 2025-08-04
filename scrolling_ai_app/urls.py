@@ -65,4 +65,7 @@ urlpatterns = [
     path('api/add-account/', views.add_accounts, name='add_accounts'),
     path('api/get-all-accounts/', views.get_all_accounts, name='get_all_accounts'),
     path('api/update-selected-account/', views.update_selected_account, name='update_selected_account'),
+    path('api/get-account-access-token/', views.get_account_access_token, name='get_account_access_token'),
+    path('api/get-account-refresh-token/', views.get_account_refresh_token, name='get_account_refresh_token'),
+    path('api/update-account-tokens/', views.update_account_tokens, name='update_account_tokens'),
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

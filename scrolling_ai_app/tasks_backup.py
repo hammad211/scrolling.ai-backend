@@ -51,7 +51,7 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
         from datetime import datetime
         from minio import Minio
         from .models import Campaigns, GeneratedMedia, DemoVideos, UploadedVideos
-        from .helpers.create_video import encode_video, create_concat_file, concatenate_videos, remove_folders_and_files
+        from .helpers.create_video import encode_video, create_concat_file, concatenate_videos, remove_folders_and_files, compress_video_if_large
         
         # Get campaign and user
         campaign = Campaigns.objects.get(id=campaign_id)
@@ -161,7 +161,7 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
             concat_list_file = os.path.join(user_dir, "concat_list.txt")
             final_video = os.path.join(user_dir, "final_output.mp4")
             create_concat_file(encoded_files, concat_list_file)
-            concatenate_videos(concat_list_file, final_video)
+            concatenate_videos(concat_list_file, final_video, max_size_mb=50)
         
         # Upload to MinIO
         timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_final.mp4"

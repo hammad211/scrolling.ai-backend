@@ -4,6 +4,94 @@ import os
 from .models import Campaigns
 from datetime import datetime
 from django.conf import settings
+import time
+from minio.error import S3Error
+from urllib3.exceptions import SSLError, ProtocolError
+from requests.exceptions import SSLError as RequestsSSLError
+import urllib3
+
+def create_robust_minio_client():
+    """
+    Create a MinIO client with robust SSL configuration to handle connection issues
+    """
+    from minio import Minio
+    
+    # Disable SSL warnings for better logging
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    
+    ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
+    ACCESS_KEY_HETZNER = os.getenv('ACCESS_KEY_HETZNER')
+    SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
+    
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True,
+        http_client=urllib3.PoolManager(
+            timeout=urllib3.Timeout.DEFAULT_TIMEOUT,
+            retries=urllib3.Retry(
+                total=3,
+                backoff_factor=0.3,
+                status_forcelist=[500, 502, 503, 504]
+            )
+        )
+    )
+    return client
+
+def upload_to_minio_with_retry(client, bucket_name, object_name, file_path, content_type="video/mp4", max_retries=3, base_delay=2):
+    """
+    Upload file to MinIO with robust retry mechanism for SSL errors
+    """
+    for attempt in range(max_retries + 1):
+        try:
+            print(f"Uploading to MinIO (attempt {attempt + 1}/{max_retries + 1}): {object_name}")
+            
+            client.fput_object(
+                bucket_name=bucket_name,
+                object_name=object_name,
+                file_path=file_path,
+                content_type=content_type
+            )
+            
+            # Validate upload by checking if file exists in MinIO
+            try:
+                client.stat_object(bucket_name, object_name)
+                print(f"✅ Upload successful: {object_name}")
+                return True
+            except Exception as validation_error:
+                print(f"❌ Upload validation failed: {str(validation_error)}")
+                if attempt == max_retries:
+                    raise validation_error
+                continue
+                
+        except (S3Error, SSLError, ProtocolError, RequestsSSLError) as e:
+            error_msg = f"SSL/Connection error during upload (attempt {attempt + 1}/{max_retries + 1}): {str(e)}"
+            print(f"⚠️ {error_msg}")
+            
+            if attempt == max_retries:
+                print(f"❌ Max retries reached. Upload failed permanently: {object_name}")
+                raise Exception(f"Upload failed after {max_retries + 1} attempts: {str(e)}")
+            
+            # Exponential backoff with jitter
+            delay = base_delay * (2 ** attempt) + (time.time() % 1)
+            print(f"⏳ Retrying in {delay:.2f} seconds...")
+            time.sleep(delay)
+            
+        except Exception as e:
+            error_msg = f"Unexpected error during upload (attempt {attempt + 1}/{max_retries + 1}): {str(e)}"
+            print(f"❌ {error_msg}")
+            
+            if attempt == max_retries:
+                print(f"❌ Max retries reached. Upload failed permanently: {object_name}")
+                raise Exception(f"Upload failed after {max_retries + 1} attempts: {str(e)}")
+            
+            # For non-SSL errors, use shorter delay
+            delay = base_delay * (1.5 ** attempt)
+            print(f"⏳ Retrying in {delay:.2f} seconds...")
+            time.sleep(delay)
+    
+    return False
 
 @shared_task
 def post_video(campaign_id):
@@ -26,9 +114,40 @@ def post_video(campaign_id):
             print(f"Campaign {campaign.id} has no TikTok account selected - skipping")
             return
         
+        # Validate that the video file exists in MinIO before posting
+        from minio import Minio
+        import os
+        
+        ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
+        ACCESS_KEY_HETZNER = os.getenv('ACCESS_KEY_HETZNER')
+        SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
+        BUCKET_HETZNER = os.getenv('BUCKET_HETZNER')
+        
+        client = create_robust_minio_client()
+        
+        # Handle corrupted filenames
+        video_url = campaign.file
+        if '.part.minio' in campaign.file:
+            corrected_video_url = campaign.file.replace('.part.minio', '')
+            try:
+                client.stat_object(BUCKET_HETZNER, corrected_video_url)
+                video_url = corrected_video_url
+                print(f"✅ Using corrected video URL for campaign {campaign.id}: {corrected_video_url}")
+            except Exception as e:
+                print(f"❌ Could not find corrected video file for campaign {campaign.id}: {corrected_video_url}")
+                return
+        
+        # Verify file exists in MinIO
+        try:
+            client.stat_object(BUCKET_HETZNER, video_url)
+            print(f"✅ Video file exists in MinIO for campaign {campaign.id}: {video_url}")
+        except Exception as e:
+            print(f"❌ Video file not found in MinIO for campaign {campaign.id}: {video_url}")
+            return
+        
         payload = {
             'user_id': campaign.user_id,
-            'video_url': campaign.file,
+            'video_url': video_url,
             'next_video_interval': campaign.next_video_interval,
             'caption': campaign.description,
             'selected_account_id': selected_account_id
@@ -44,16 +163,23 @@ def post_video(campaign_id):
 @shared_task(bind=True)
 def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, uploaded_video_id=None):
     """Process campaign video with random selection from video arrays"""
+    user_dir = None
+    campaign = None
+    
     try:
         import random
         from django.utils import timezone
         from minio import Minio
         from .models import GeneratedMedia, DemoVideos, UploadedVideos
-        from .helpers.create_video import encode_video, create_concat_file, concatenate_videos, remove_folders_and_files, add_multiline_text_to_video
+        from .helpers.create_video import encode_video, create_concat_file, concatenate_videos, remove_folders_and_files, add_multiline_text_to_video, compress_video_if_large
         
         # Get campaign and user
         campaign = Campaigns.objects.get(id=campaign_id)
         user = campaign.user
+        
+        # Set initial status to indicate processing
+        campaign.status = "PROCESSING"
+        campaign.save()
         
         # Get hooks for this campaign (prioritize campaign-specific hooks, fallback to product hooks)
         available_hooks = []
@@ -77,7 +203,9 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
         # Setup directories
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
         base_dir = os.path.join(BASE_DIR, "tmp_videos", "campaigns")
-        user_dir = os.path.join(base_dir, str(user.id))
+        # Create unique directory per campaign to avoid conflicts when multiple campaigns run simultaneously
+        campaign_dir = os.path.join(base_dir, f"{user.id}_{campaign_id}")
+        user_dir = campaign_dir
         os.makedirs(user_dir, exist_ok=True)
         
         # MinIO client setup - get from environment variables
@@ -86,14 +214,17 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
         SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
         BUCKET_HETZNER = os.getenv('BUCKET_HETZNER')
         
-        client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
+        if not all([ENDPOINT_HETZNER, ACCESS_KEY_HETZNER, SECRET_KEY_HETZNER, BUCKET_HETZNER]):
+            raise ValueError("Missing MinIO environment variables")
+        
+        client = create_robust_minio_client()
+        
+        # Validate MinIO connection
+        if not client.bucket_exists(BUCKET_HETZNER):
+            raise Exception(f"MinIO bucket {BUCKET_HETZNER} does not exist")
         
         encoded_files = []
+        processing_errors = []
         
         # Get video arrays from campaign
         ugc_videos_list = list(campaign.ugc_videos.all())
@@ -110,7 +241,17 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 ugc_with_text_path = os.path.join(user_dir, "ugc_with_text.mp4")
                 encoded_media = os.path.join(user_dir, "encoded_ugc_media.mp4")
                 
+                # Validate file exists in MinIO before downloading
+                try:
+                    client.stat_object(BUCKET_HETZNER, selected_ugc.file)
+                except Exception as e:
+                    raise Exception(f"UGC video file not found in MinIO: {selected_ugc.file}")
+                
                 client.fget_object(BUCKET_HETZNER, selected_ugc.file, media_video_path)
+                
+                # Validate downloaded file
+                if not os.path.exists(media_video_path) or os.path.getsize(media_video_path) == 0:
+                    raise Exception(f"Failed to download UGC video: {selected_ugc.file}")
                 
                 # Add hook text overlay to UGC video if hook is available
                 if selected_hook and selected_alignment:
@@ -120,10 +261,16 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 else:
                     encode_video(media_video_path, encoded_media, "9:16")
                 
+                # Validate encoded file
+                if not os.path.exists(encoded_media) or os.path.getsize(encoded_media) == 0:
+                    raise Exception("UGC video encoding failed - output file is empty or missing")
+                
                 encoded_files.append(encoded_media)
                 print(f"Processed random UGC video: {selected_ugc.id}")
             except Exception as e:
-                print(f"Error processing random UGC video: {e}")
+                error_msg = f"Error processing UGC video: {str(e)}"
+                print(error_msg)
+                processing_errors.append(error_msg)
         elif media_id:
             try:
                 media = GeneratedMedia.objects.get(id=media_id)
@@ -131,7 +278,17 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 ugc_with_text_path = os.path.join(user_dir, "ugc_with_text.mp4")
                 encoded_media = os.path.join(user_dir, "encoded_media.mp4")
                 
+                # Validate file exists in MinIO before downloading
+                try:
+                    client.stat_object(BUCKET_HETZNER, media.file)
+                except Exception as e:
+                    raise Exception(f"Generated media file not found in MinIO: {media.file}")
+                
                 client.fget_object(BUCKET_HETZNER, media.file, media_video_path)
+                
+                # Validate downloaded file
+                if not os.path.exists(media_video_path) or os.path.getsize(media_video_path) == 0:
+                    raise Exception(f"Failed to download generated media: {media.file}")
                 
                 # Add hook text overlay to UGC video if hook is available
                 if selected_hook and selected_alignment:
@@ -141,9 +298,15 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 else:
                     encode_video(media_video_path, encoded_media, "9:16")
                 
+                # Validate encoded file
+                if not os.path.exists(encoded_media) or os.path.getsize(encoded_media) == 0:
+                    raise Exception("Generated media encoding failed - output file is empty or missing")
+                
                 encoded_files.append(encoded_media)
             except Exception as e:
-                print(f"Error processing generated media: {e}")
+                error_msg = f"Error processing generated media: {str(e)}"
+                print(error_msg)
+                processing_errors.append(error_msg)
         
         # Process uploaded video - prioritize arrays over individual video
         if uploaded_videos_list:
@@ -152,12 +315,30 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 uploaded_video_path = os.path.join(user_dir, "uploaded_video.mp4")
                 encoded_uploaded = os.path.join(user_dir, "encoded_uploaded.mp4")
                 
+                # Validate file exists in MinIO before downloading
+                try:
+                    client.stat_object(BUCKET_HETZNER, selected_uploaded.file)
+                except Exception as e:
+                    raise Exception(f"Uploaded video file not found in MinIO: {selected_uploaded.file}")
+                
                 client.fget_object(BUCKET_HETZNER, selected_uploaded.file, uploaded_video_path)
+                
+                # Validate downloaded file
+                if not os.path.exists(uploaded_video_path) or os.path.getsize(uploaded_video_path) == 0:
+                    raise Exception(f"Failed to download uploaded video: {selected_uploaded.file}")
+                
                 encode_video(uploaded_video_path, encoded_uploaded, "9:16")
+                
+                # Validate encoded file
+                if not os.path.exists(encoded_uploaded) or os.path.getsize(encoded_uploaded) == 0:
+                    raise Exception("Uploaded video encoding failed - output file is empty or missing")
+                
                 encoded_files.append(encoded_uploaded)
                 print(f"Processed random uploaded video: {selected_uploaded.id}")
             except Exception as e:
-                print(f"Error processing random uploaded video: {e}")
+                error_msg = f"Error processing uploaded video: {str(e)}"
+                print(error_msg)
+                processing_errors.append(error_msg)
         elif uploaded_video_id:
             # Backward compatibility for individual uploaded video
             try:
@@ -165,11 +346,29 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 uploaded_video_path = os.path.join(user_dir, "uploaded_video.mp4")
                 encoded_uploaded = os.path.join(user_dir, "encoded_uploaded.mp4")
                 
+                # Validate file exists in MinIO before downloading
+                try:
+                    client.stat_object(BUCKET_HETZNER, uploaded_video.file)
+                except Exception as e:
+                    raise Exception(f"Uploaded video file not found in MinIO: {uploaded_video.file}")
+                
                 client.fget_object(BUCKET_HETZNER, uploaded_video.file, uploaded_video_path)
+                
+                # Validate downloaded file
+                if not os.path.exists(uploaded_video_path) or os.path.getsize(uploaded_video_path) == 0:
+                    raise Exception(f"Failed to download uploaded video: {uploaded_video.file}")
+                
                 encode_video(uploaded_video_path, encoded_uploaded, "9:16")
+                
+                # Validate encoded file
+                if not os.path.exists(encoded_uploaded) or os.path.getsize(encoded_uploaded) == 0:
+                    raise Exception("Uploaded video encoding failed - output file is empty or missing")
+                
                 encoded_files.append(encoded_uploaded)
             except Exception as e:
-                print(f"Error processing uploaded video: {e}")
+                error_msg = f"Error processing uploaded video: {str(e)}"
+                print(error_msg)
+                processing_errors.append(error_msg)
         
         # Process demo video - prioritize arrays over individual video
         if demo_videos_list:
@@ -178,96 +377,198 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 demo_video_path = os.path.join(user_dir, "demo.mp4")
                 encoded_demo = os.path.join(user_dir, "encoded_demo.mp4")
                 
+                # Validate file exists in MinIO before downloading
+                try:
+                    client.stat_object(BUCKET_HETZNER, selected_demo.file)
+                except Exception as e:
+                    raise Exception(f"Demo video file not found in MinIO: {selected_demo.file}")
+                
                 client.fget_object(BUCKET_HETZNER, selected_demo.file, demo_video_path)
+                
+                # Validate downloaded file
+                if not os.path.exists(demo_video_path) or os.path.getsize(demo_video_path) == 0:
+                    raise Exception(f"Failed to download demo video: {selected_demo.file}")
+                
                 encode_video(demo_video_path, encoded_demo, "9:16")
+                
+                # Validate encoded file
+                if not os.path.exists(encoded_demo) or os.path.getsize(encoded_demo) == 0:
+                    raise Exception("Demo video encoding failed - output file is empty or missing")
+                
                 encoded_files.append(encoded_demo)
                 print(f"Processed random demo video: {selected_demo.id}")
             except Exception as e:
-                print(f"Error processing random demo video: {e}")
+                error_msg = f"Error processing demo video: {str(e)}"
+                print(error_msg)
+                processing_errors.append(error_msg)
         elif demo_id:
             try:
                 demo = DemoVideos.objects.get(id=demo_id)
                 demo_video_path = os.path.join(user_dir, "demo.mp4")
                 encoded_demo = os.path.join(user_dir, "encoded_demo.mp4")
                 
+                # Validate file exists in MinIO before downloading
+                try:
+                    client.stat_object(BUCKET_HETZNER, demo.file)
+                except Exception as e:
+                    raise Exception(f"Demo video file not found in MinIO: {demo.file}")
+                
                 client.fget_object(BUCKET_HETZNER, demo.file, demo_video_path)
+                
+                # Validate downloaded file
+                if not os.path.exists(demo_video_path) or os.path.getsize(demo_video_path) == 0:
+                    raise Exception(f"Failed to download demo video: {demo.file}")
+                
                 encode_video(demo_video_path, encoded_demo, "9:16")
+                
+                # Validate encoded file
+                if not os.path.exists(encoded_demo) or os.path.getsize(encoded_demo) == 0:
+                    raise Exception("Demo video encoding failed - output file is empty or missing")
+                
                 encoded_files.append(encoded_demo)
             except Exception as e:
-                print(f"Error processing demo video: {e}")
+                error_msg = f"Error processing demo video: {str(e)}"
+                print(error_msg)
+                processing_errors.append(error_msg)
         
-        # Check if any videos were processed
+        # Check if any videos were processed successfully
         if not encoded_files:
+            error_msg = f"No videos were processed successfully. Errors: {'; '.join(processing_errors)}"
+            print(error_msg)
             campaign.status = "FAILED"
             campaign.save()
-            remove_folders_and_files(user_dir)
+            if user_dir and os.path.exists(user_dir):
+                remove_folders_and_files(user_dir)
             return
         
         # Create final video
-        if len(encoded_files) == 1:
-            final_video = encoded_files[0]
-        else:
-            concat_list_file = os.path.join(user_dir, "concat_list.txt")
-            final_video = os.path.join(user_dir, "final_output.mp4")
-            create_concat_file(encoded_files, concat_list_file)
-            concatenate_videos(concat_list_file, final_video)
-        
-        # Upload to MinIO
-        timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_final.mp4"
-        object_name = f"campaigns/{user.id}/{timestamped_name}"
-        
-        if not client.bucket_exists(BUCKET_HETZNER):
+        try:
+            if len(encoded_files) == 1:
+                final_video = encoded_files[0]
+                # Apply compression to single video if it's too large
+                if os.path.exists(final_video):
+                    final_size_mb = os.path.getsize(final_video) / (1024 * 1024)
+                    if final_size_mb > 50:  # If larger than 50MB
+                        print(f"Single video is {final_size_mb:.2f} MB, applying compression...")
+                        compressed_final = os.path.join(user_dir, "compressed_final.mp4")
+                        from .helpers.create_video import compress_video_if_large
+                        if compress_video_if_large(final_video, compressed_final, 50):
+                            final_video = compressed_final
+                        else:
+                            print("Warning: Compression failed, using original video")
+            else:
+                concat_list_file = os.path.join(user_dir, "concat_list.txt")
+                final_video = os.path.join(user_dir, "final_output.mp4")
+                create_concat_file(encoded_files, concat_list_file)
+                # Use compression with 50MB limit for concatenated videos
+                concatenate_videos(concat_list_file, final_video, max_size_mb=50)
+            
+            # Validate final video
+            if not os.path.exists(final_video) or os.path.getsize(final_video) == 0:
+                raise Exception("Final video creation failed - output file is empty or missing")
+            
+            print(f"Final video created successfully: {final_video} ({os.path.getsize(final_video)} bytes)")
+        except Exception as e:
+            error_msg = f"Error creating final video: {str(e)}"
+            print(error_msg)
             campaign.status = "FAILED"
             campaign.save()
-            remove_folders_and_files(user_dir)
+            if user_dir and os.path.exists(user_dir):
+                remove_folders_and_files(user_dir)
             return
         
-        client.fput_object(
-            bucket_name=BUCKET_HETZNER,
-            object_name=object_name,
-            file_path=final_video,
-            content_type="video/mp4"
-        )
+        # Upload to MinIO
+        try:
+            timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_final.mp4"
+            object_name = f"campaigns/{user.id}/{timestamped_name}"
+            
+            upload_to_minio_with_retry(client, BUCKET_HETZNER, object_name, final_video)
+            
+        except Exception as e:
+            error_msg = f"Error uploading to MinIO: {str(e)}"
+            print(error_msg)
+            campaign.status = "FAILED"
+            campaign.save()
+            if user_dir and os.path.exists(user_dir):
+                remove_folders_and_files(user_dir)
+            return
         
         # Create GeneratedMedia record
-        generated_media = GeneratedMedia.objects.create(
-            user=user,
-            file=object_name,
-            status="SUCCEEDED",
-            task_id=campaign.task_id,
-            duration=0
-        )
+        try:
+            generated_media = GeneratedMedia.objects.create(
+                user=user,
+                file=object_name,
+                status="SUCCEEDED",
+                task_id=campaign.task_id,
+                duration=0
+            )
+            print(f"GeneratedMedia record created: {generated_media.id}")
+        except Exception as e:
+            error_msg = f"Error creating GeneratedMedia record: {str(e)}"
+            print(error_msg)
+            campaign.status = "FAILED"
+            campaign.save()
+            if user_dir and os.path.exists(user_dir):
+                remove_folders_and_files(user_dir)
+            return
         
         # Update campaign
-        if campaign.generated_video_ids is None:
-            campaign.generated_video_ids = []
+        try:
+            if campaign.generated_video_ids is None:
+                campaign.generated_video_ids = []
+            
+            campaign.generated_video_ids.append(str(generated_media.id))
+            campaign.status = "SUCCEEDED"
+            campaign.file = object_name
+            campaign.save()
+            print(f"Campaign {campaign_id} updated successfully")
+        except Exception as e:
+            error_msg = f"Error updating campaign: {str(e)}"
+            print(error_msg)
+            campaign.status = "FAILED"
+            campaign.save()
+            if user_dir and os.path.exists(user_dir):
+                remove_folders_and_files(user_dir)
+            return
         
-        campaign.generated_video_ids.append(str(generated_media.id))
-        campaign.status = "SUCCEEDED"
-        campaign.file = object_name
-        campaign.save()
+        # Cleanup
+        if user_dir and os.path.exists(user_dir):
+            remove_folders_and_files(user_dir)
         
-        remove_folders_and_files(user_dir)
         print(f"Campaign {campaign_id} processing completed successfully")
         
     except Exception as e:
+        error_msg = f"Campaign {campaign_id} processing failed: {str(e)}"
+        print(error_msg)
+        
+        # Update campaign status to FAILED
         try:
-            campaign = Campaigns.objects.get(id=campaign_id)
-            campaign.status = "FAILED"
-            campaign.save()
-        except:
-            pass
-        print(f"Campaign {campaign_id} processing failed: {str(e)}")
-        # Clean up
+            if campaign:
+                campaign.status = "FAILED"
+                campaign.save()
+                print(f"Campaign {campaign_id} status updated to FAILED")
+        except Exception as save_error:
+            print(f"Error updating campaign status: {str(save_error)}")
+        
+        # Cleanup
         try:
-            remove_folders_and_files(user_dir)
-        except:
-            pass
-        raise self.retry(exc=e, countdown=60, max_retries=3)
+            if user_dir and os.path.exists(user_dir):
+                remove_folders_and_files(user_dir)
+        except Exception as cleanup_error:
+            print(f"Error during cleanup: {str(cleanup_error)}")
+        
+        # Don't retry - just log the error and finish
+        # This prevents Celery from becoming overwhelmed with retries
+        print(f"Campaign {campaign_id} processing failed permanently. No retry.")
+        return
 
 @shared_task
 def post_video_task():
     """Scheduled task to post videos at specified intervals"""
+    from django.utils import timezone
+    from django.db import transaction
+    from datetime import timedelta
+    
     campaigns = Campaigns.objects.all()
     url = f"{settings.SERVER_URL}/api/post-video/"
 
@@ -280,6 +581,38 @@ def post_video_task():
             continue
         if campaign.status == "PAUSED":
             continue
+
+        # Add deduplication logic to prevent duplicate posts
+        # Check if this campaign was already posted recently (within last 5 minutes)
+        cooldown_period = timedelta(minutes=5)
+        current_time_aware = timezone.now()
+        
+        # Use select_for_update to prevent race conditions
+        with transaction.atomic():
+            campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
+            
+            # Check if campaign was posted recently
+            if hasattr(campaign, 'last_posted_at') and campaign.last_posted_at:
+                time_since_last_post = current_time_aware - campaign.last_posted_at
+                if time_since_last_post < cooldown_period:
+                    print(f"Campaign {campaign.id} was posted recently ({time_since_last_post.total_seconds():.0f}s ago). Skipping to prevent duplicates.")
+                    continue
+                
+                # Additional check: prevent posting at the same time on the same day
+                last_posted_date = campaign.last_posted_at.date()
+                current_date = current_time_aware.date()
+                last_posted_time = campaign.last_posted_at.strftime("%H:%M")
+                
+                if (last_posted_date == current_date and 
+                    last_posted_time == current_time and 
+                    time_since_last_post < timedelta(hours=1)):  # Within 1 hour of same time
+                    print(f"Campaign {campaign.id} was already posted today at {current_time}. Skipping to prevent duplicates.")
+                    continue
+            
+            # Check if campaign is currently being processed (status indicates active processing)
+            if campaign.status in ["PENDING", "RUNNING", "PROCESSING"]:
+                print(f"Campaign {campaign.id} is currently being processed (status: {campaign.status}). Skipping to prevent duplicates.")
+                continue
 
         # Get the selected TikTok account ID for this campaign
         selected_account_id = None
@@ -324,22 +657,67 @@ def post_video_task():
                         break
                     elif campaign.status == "FAILED":
                         print(f"Video generation failed for campaign {campaign.id}")
+                        # Don't continue with this campaign if generation failed
                         continue  # Skip this campaign
-                    time.sleep(10)  # Check every 10 seconds
+                    elif campaign.status == "PROCESSING":
+                        # Still processing, wait a bit more
+                        time.sleep(10)  # Check every 10 seconds
+                        continue
+                    else:
+                        # Unknown status, wait a bit more
+                        time.sleep(10)
+                        continue
                 
                 if time.time() - start_time >= timeout:
                     print(f"Video generation timeout for campaign {campaign.id}")
+                    # Mark campaign as failed due to timeout
+                    campaign.status = "FAILED"
+                    campaign.save()
                     continue  # Skip this campaign
                     
             except Exception as e:
                 print(f"Error generating new video for campaign {campaign.id}: {e}")
+                # Mark campaign as failed due to error
+                campaign.status = "FAILED"
+                campaign.save()
                 # Fall back to existing video file if available
                 if not campaign.file:
                     continue  # Skip if no video available
 
+        # Validate that the video file exists in MinIO before posting
+        from minio import Minio
+        import os
+        
+        ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
+        ACCESS_KEY_HETZNER = os.getenv('ACCESS_KEY_HETZNER')
+        SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
+        BUCKET_HETZNER = os.getenv('BUCKET_HETZNER')
+        
+        client = create_robust_minio_client()
+        
+        # Handle corrupted filenames
+        final_video_url = video_url
+        if '.part.minio' in video_url:
+            corrected_video_url = video_url.replace('.part.minio', '')
+            try:
+                client.stat_object(BUCKET_HETZNER, corrected_video_url)
+                final_video_url = corrected_video_url
+                print(f"✅ Using corrected video URL for campaign {campaign.id}: {corrected_video_url}")
+            except Exception as e:
+                print(f"❌ Could not find corrected video file for campaign {campaign.id}: {corrected_video_url}")
+                continue  # Skip this campaign
+        
+        # Verify file exists in MinIO
+        try:
+            client.stat_object(BUCKET_HETZNER, final_video_url)
+            print(f"✅ Video file exists in MinIO for campaign {campaign.id}: {final_video_url}")
+        except Exception as e:
+            print(f"❌ Video file not found in MinIO for campaign {campaign.id}: {final_video_url}")
+            continue  # Skip this campaign
+        
         payload = {
             'user_id': campaign.user_id,
-            'video_url': video_url,
+            'video_url': final_video_url,
             'next_video_interval': campaign.next_video_interval,
             'caption': campaign.description,
             'selected_account_id': selected_account_id
@@ -349,5 +727,72 @@ def post_video_task():
             print(f"Using TikTok account ID: {selected_account_id}")
             response = requests.post(url, json=payload)
             print(f"Response [{campaign.id}]: {response.status_code} - {response.text}")
+            
+            # Handle TikTok API rate limits (429 errors)
+            if response.status_code == 429:
+                print(f"⚠️ TikTok API rate limit exceeded for campaign {campaign.id}")
+                print(f"Rate limit response: {response.text}")
+                
+                # Try to parse the error response for more details
+                try:
+                    error_data = response.json()
+                    error_message = error_data.get('error', 'TikTok API rate limit exceeded')
+                    error_details = error_data.get('details', 'Too many requests to TikTok API')
+                except (ValueError, KeyError):
+                    error_message = "TikTok API rate limit exceeded"
+                    error_details = "Too many requests to TikTok API"
+                
+                # Log the rate limit error for monitoring
+                print(f"Rate limit error for campaign {campaign.id}: {error_message}")
+                print(f"Error details: {error_details}")
+                
+                # Update campaign status to indicate rate limit
+                with transaction.atomic():
+                    campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
+                    campaign.status = "RATE_LIMITED"
+                    campaign.save()
+                
+                # Continue to next campaign instead of retrying
+                continue
+                
+            # Handle other API errors
+            elif response.status_code >= 400 and response.status_code != 429:
+                print(f"❌ TikTok API error for campaign {campaign.id}: {response.status_code}")
+                print(f"Error response: {response.text}")
+                
+                # Try to parse the error response
+                try:
+                    error_data = response.json()
+                    error_message = error_data.get('error', f'TikTok API error: {response.status_code}')
+                except (ValueError, KeyError):
+                    error_message = f'TikTok API error: {response.status_code}'
+                
+                print(f"API error for campaign {campaign.id}: {error_message}")
+                
+                # Update campaign status to indicate API error
+                with transaction.atomic():
+                    campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
+                    campaign.status = "API_ERROR"
+                    campaign.save()
+                
+                # Continue to next campaign instead of retrying
+                continue
+            
+            # Success case - update last_posted_at only on successful posts
+            elif response.status_code == 200:
+                print(f"✅ Successfully posted campaign {campaign.id}")
+                # Update last_posted_at timestamp to prevent duplicate posts
+                with transaction.atomic():
+                    campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
+                    campaign.last_posted_at = current_time_aware
+                    campaign.save()
+                    print(f"Updated last_posted_at for campaign {campaign.id}")
+                
         except requests.exceptions.RequestException as e:
             print(f"Failed for campaign {campaign.id}: {str(e)}")
+            # Update campaign status to indicate network error
+            with transaction.atomic():
+                campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
+                campaign.status = "NETWORK_ERROR"
+                campaign.save()
+            continue

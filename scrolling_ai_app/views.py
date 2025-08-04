@@ -34,7 +34,7 @@ from minio import Minio
 from minio.error import S3Error
 from tempfile import NamedTemporaryFile
 from io import BytesIO
-from .helpers.create_video import add_multiline_text_to_video, download_video, encode_video, create_concat_file, concatenate_videos, remove_folders_and_files
+from .helpers.create_video import add_multiline_text_to_video, download_video, encode_video, create_concat_file, concatenate_videos, remove_folders_and_files, compress_video_if_large
 import shutil
 import uuid
 import traceback
@@ -45,12 +45,93 @@ from .scheduler import schedule_post, cleanup_campaign_tasks
 import replicate
 from django.utils import timezone
 import pytz
+import time
+from urllib3.exceptions import SSLError, ProtocolError
+from requests.exceptions import SSLError as RequestsSSLError
+import urllib3
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
 ACCESS_KEY_HETZNER = os.getenv('ACCESS_KEY_HETZNER')
 SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
 BUCKET_HETZNER = os.getenv('BUCKET_HETZNER')
+
+def create_robust_minio_client():
+    """
+    Create a MinIO client with robust SSL configuration to handle connection issues
+    """
+    # Disable SSL warnings for better logging
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True,
+        http_client=urllib3.PoolManager(
+            timeout=urllib3.Timeout.DEFAULT_TIMEOUT,
+            retries=urllib3.Retry(
+                total=3,
+                backoff_factor=0.3,
+                status_forcelist=[500, 502, 503, 504]
+            )
+        )
+    )
+    return client
+
+def upload_to_minio_with_retry(client, bucket_name, object_name, file_path, content_type="video/mp4", max_retries=3, base_delay=2):
+    """
+    Upload file to MinIO with robust retry mechanism for SSL errors
+    """
+    for attempt in range(max_retries + 1):
+        try:
+            print(f"Uploading to MinIO (attempt {attempt + 1}/{max_retries + 1}): {object_name}")
+            
+            client.fput_object(
+                bucket_name=bucket_name,
+                object_name=object_name,
+                file_path=file_path,
+                content_type=content_type
+            )
+            
+            # Validate upload by checking if file exists in MinIO
+            try:
+                client.stat_object(bucket_name, object_name)
+                print(f"✅ Upload successful: {object_name}")
+                return True
+            except Exception as validation_error:
+                print(f"❌ Upload validation failed: {str(validation_error)}")
+                if attempt == max_retries:
+                    raise validation_error
+                continue
+                
+        except (S3Error, SSLError, ProtocolError, RequestsSSLError) as e:
+            error_msg = f"SSL/Connection error during upload (attempt {attempt + 1}/{max_retries + 1}): {str(e)}"
+            print(f"⚠️ {error_msg}")
+            
+            if attempt == max_retries:
+                print(f"❌ Max retries reached. Upload failed permanently: {object_name}")
+                raise Exception(f"Upload failed after {max_retries + 1} attempts: {str(e)}")
+            
+            # Exponential backoff with jitter
+            delay = base_delay * (2 ** attempt) + (time.time() % 1)
+            print(f"⏳ Retrying in {delay:.2f} seconds...")
+            time.sleep(delay)
+            
+        except Exception as e:
+            error_msg = f"Unexpected error during upload (attempt {attempt + 1}/{max_retries + 1}): {str(e)}"
+            print(f"❌ {error_msg}")
+            
+            if attempt == max_retries:
+                print(f"❌ Max retries reached. Upload failed permanently: {object_name}")
+                raise Exception(f"Upload failed after {max_retries + 1} attempts: {str(e)}")
+            
+            # For non-SSL errors, use shorter delay
+            delay = base_delay * (1.5 ** attempt)
+            print(f"⏳ Retrying in {delay:.2f} seconds...")
+            time.sleep(delay)
+    
+    return False
 
 class CreateUserView(APIView):
     def post(self, request):
@@ -415,92 +496,6 @@ class CancelSubscriptionView(APIView):
 
         except Subscription.DoesNotExist:
             return Response({"error": "Subscription record not found."}, status=status.HTTP_404_NOT_FOUND)
-
-# @csrf_exempt
-# @jwt_auth_required
-# def generate_image(request):
-#     if request.method != 'POST':
-#         return JsonResponse({"error": "Only POST method allowed"}, status=405)
-
-#     data = json.loads(request.body)
-#     prompt = data.get('prompt', 'A laptop for marketing ad')
-#     style = data.get('style', 'realistic')
-#     aspect_ratio = data.get('aspect_ratio', '1:1')
-#     email = data.get("email")
-
-#     API_TOKEN = os.getenv("API_KEY_IMAGINEART")
-#     url = "https://api.vyro.ai/v2/image/generations"
-
-#     files = {
-#         "prompt": (None, prompt),
-#         "style": (None, style),
-#         "aspect_ratio": (None, aspect_ratio)
-#     }
-
-#     headers = {
-#         "Authorization": f"Bearer {API_TOKEN}"
-#     }
-
-#     try:
-#         user = User.objects.get(email=email)
-#     except User.DoesNotExist:
-#         return JsonResponse({"error": "User not found"}, status=404)
-
-#     try:
-#         subscription = Subscription.objects.get(user_id=user.id)
-#         subscription_video_count = subscription.avatars
-#         if subscription_video_count == 0:
-#             return JsonResponse({"error": "Avatars limit exceeded, please upgrade subscription!"}, status=400)
-#     except Subscription.DoesNotExist:
-#         return JsonResponse({"error": "Subscription not found"}, status=404)
-    
-#     response = requests.post(url, headers=headers, files=files)
-
-#     if response.status_code == 200:
-#         image_bytes = response.content
-#         file_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.jpg"
-#         object_path = f"images/{user.id}/{file_name}"
-
-#         minio_client = Minio(
-#             ENDPOINT_HETZNER,
-#             access_key=ACCESS_KEY_HETZNER,
-#             secret_key=SECRET_KEY_HETZNER,
-#             secure=True
-#         )
-
-#         found = minio_client.bucket_exists(BUCKET_HETZNER)
-#         if not found:
-#             minio_client.make_bucket(BUCKET_HETZNER)
-
-#         minio_client.put_object(
-#             BUCKET_HETZNER,
-#             object_path,
-#             data=BytesIO(image_bytes),
-#             length=len(image_bytes),
-#             content_type='image/jpeg'
-#         )
-
-#         media = GeneratedMedia.objects.create(
-#             user=user,
-#             file_type='image',
-#             file=object_path,
-#             prompt=prompt,
-#             style=style,
-#             aspect_ratio=aspect_ratio,
-#         )
-#         subscription.avatars -= 1
-#         subscription.save()
-#         presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, object_path)
-
-#         return JsonResponse({
-#             "message": "Image generated and uploaded",
-#             "image_url": presigned_url
-#         })
-
-#     return JsonResponse({
-#         "error": "Failed to generate image",
-#         "details": response.text
-#     }, status=response.status_code)
 
 @csrf_exempt
 @jwt_auth_required
@@ -1044,8 +1039,8 @@ def upload_files(request):
         return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
 
     try:
-        client.fput_object(BUCKET_HETZNER, object_name, temp_file_path)
-    except S3Error as e:
+        upload_to_minio_with_retry(client, BUCKET_HETZNER, object_name, temp_file_path)
+    except Exception as e:
         os.remove(temp_file_path)
         return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
 
@@ -1068,12 +1063,7 @@ def delete_image_from_gallery(request, media_id):
     if request.method != 'DELETE':
         return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
 
-    client = Minio(
-        ENDPOINT_HETZNER,
-        access_key=ACCESS_KEY_HETZNER,
-        secret_key=SECRET_KEY_HETZNER,
-        secure=True
-    )
+    client = create_robust_minio_client()
     
     try:
         related_media = GeneratedMedia.objects.filter(image_id=media_id)
@@ -1284,8 +1274,8 @@ def upload_avatars(request):
         return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
 
     try:
-        client.fput_object(BUCKET_HETZNER, object_name, temp_file_path)
-    except S3Error as e:
+        upload_to_minio_with_retry(client, BUCKET_HETZNER, object_name, temp_file_path)
+    except Exception as e:
         os.remove(temp_file_path)
         return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
 
@@ -1389,8 +1379,8 @@ def upload_demos(request):
         return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
 
     try:
-        client.fput_object(BUCKET_HETZNER, object_name, temp_file_path)
-    except S3Error as e:
+        upload_to_minio_with_retry(client, BUCKET_HETZNER, object_name, temp_file_path)
+    except Exception as e:
         os.remove(temp_file_path)
         return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
 
@@ -1493,8 +1483,8 @@ def upload_uploaded_videos(request):
         return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
 
     try:
-        client.fput_object(BUCKET_HETZNER, object_name, temp_file_path)
-    except S3Error as e:
+        upload_to_minio_with_retry(client, BUCKET_HETZNER, object_name, temp_file_path)
+    except Exception as e:
         os.remove(temp_file_path)
         return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
 
@@ -1647,7 +1637,7 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
             encode_video(avatar_video_with_text, encoded_avatar)
             encode_video(demo_video, encoded_demo)
             create_concat_file([encoded_avatar, encoded_demo], concat_list_file)
-            concatenate_videos(concat_list_file, final_video)
+            concatenate_videos(concat_list_file, final_video, max_size_mb=50)
             file_path = final_video
         else:
             encode_video(avatar_video_with_text, encoded_avatar)
@@ -1668,12 +1658,7 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
             media.save()
             return
 
-        client.fput_object(
-            bucket_name=BUCKET_HETZNER,
-            object_name=object_name,
-            file_path=file_path,
-            content_type="video/mp4"
-        )
+        upload_to_minio_with_retry(client, BUCKET_HETZNER, object_name, file_path)
 
         media.status = "SUCCEEDED"
         media.file = object_name
@@ -1723,7 +1708,7 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
             encode_video(avatar_video_with_text, encoded_avatar)
             encode_video(demo_video, encoded_demo)
             create_concat_file([encoded_avatar, encoded_demo], concat_list_file)
-            concatenate_videos(concat_list_file, final_video)
+            concatenate_videos(concat_list_file, final_video, max_size_mb=50)
             file_path = final_video
         else:
             encode_video(avatar_video_with_text, encoded_avatar)
@@ -1744,12 +1729,7 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
             media.save()
             return
 
-        client.fput_object(
-            bucket_name=BUCKET_HETZNER,
-            object_name=object_name,
-            file_path=file_path,
-            content_type="video/mp4"
-        )
+        upload_to_minio_with_retry(client, BUCKET_HETZNER, object_name, file_path)
 
         media.status = "SUCCEEDED"
         media.file = object_name
@@ -2635,6 +2615,16 @@ def get_campaign_by_id(request, campaign_id):
         return JsonResponse({"error": "Only GET method allowed"}, status=405)
 
     try:
+        # Get pagination parameters
+        page = int(request.GET.get('page', 1))
+        page_size = int(request.GET.get('page_size', 8))
+        
+        # Validate pagination parameters
+        if page < 1:
+            page = 1
+        if page_size < 1 or page_size > 50:  # Set reasonable limits
+            page_size = 8
+            
         presigned_url = ""
         campaign = Campaigns.objects.get(id=campaign_id)
         # Exclude ManyToMany fields that can't be JSON serialized
@@ -2667,8 +2657,10 @@ def get_campaign_by_id(request, campaign_id):
                 })
         campaign_data['hooks'] = hooks_list
         
-        # Add generated videos information
+        # Add generated videos information with pagination
         generated_videos_list = []
+        total_videos = 0
+        
         if campaign.generated_video_ids:
             client = Minio(
                 ENDPOINT_HETZNER,
@@ -2677,7 +2669,15 @@ def get_campaign_by_id(request, campaign_id):
                 secure=True
             )
             
-            for video_id in campaign.generated_video_ids:
+            # Calculate pagination
+            total_videos = len(campaign.generated_video_ids)
+            start_index = (page - 1) * page_size
+            end_index = start_index + page_size
+            
+            # Get paginated video IDs
+            paginated_video_ids = campaign.generated_video_ids[start_index:end_index]
+            
+            for video_id in paginated_video_ids:
                 try:
                     generated_video = GeneratedMedia.objects.get(id=video_id)
                     video_url = ""
@@ -2698,6 +2698,17 @@ def get_campaign_by_id(request, campaign_id):
         
         campaign_data['generated_videos'] = generated_videos_list
         
+        # Add pagination metadata
+        total_pages = (total_videos + page_size - 1) // page_size  # Ceiling division
+        campaign_data['pagination'] = {
+            'current_page': page,
+            'page_size': page_size,
+            'total_videos': total_videos,
+            'total_pages': total_pages,
+            'has_next': page < total_pages,
+            'has_previous': page > 1
+        }
+        
         # Add video arrays information (serializable IDs only)
         campaign_data['ugc_video_ids'] = list(campaign.ugc_videos.values_list('id', flat=True))
         campaign_data['demo_video_ids'] = list(campaign.demo_videos.values_list('id', flat=True))
@@ -2716,6 +2727,8 @@ def get_campaign_by_id(request, campaign_id):
         
     except Campaigns.DoesNotExist:
         return JsonResponse({"error": "Campaign not found"}, status=404)
+    except ValueError:
+        return JsonResponse({"error": "Invalid pagination parameters"}, status=400)
     
 @csrf_exempt
 @jwt_auth_required
@@ -2853,6 +2866,28 @@ def post_video(request):
         secure=True
     )
 
+    # Handle corrupted filenames with .part.minio extension
+    original_video_url = video_url
+    if '.part.minio' in video_url:
+        # Try to find the correct file by removing the .part.minio extension
+        corrected_video_url = video_url.replace('.part.minio', '')
+        print(f"Detected corrupted filename: {video_url}")
+        print(f"Attempting to use corrected filename: {corrected_video_url}")
+        
+        # Check if the corrected file exists in MinIO
+        try:
+            client.stat_object(BUCKET_HETZNER, corrected_video_url)
+            video_url = corrected_video_url
+            print(f"✅ Found corrected file in MinIO: {corrected_video_url}")
+        except Exception as e:
+            print(f"❌ Corrected file not found: {corrected_video_url}")
+            # Try the original filename as fallback
+            try:
+                client.stat_object(BUCKET_HETZNER, original_video_url)
+                print(f"✅ Original file found in MinIO: {original_video_url}")
+            except Exception as e2:
+                return JsonResponse({"error": f"Video file not found in MinIO. Original: {original_video_url}, Corrected: {corrected_video_url}"}, status=404)
+
     try:
         client.fget_object(BUCKET_HETZNER, video_url, local_video_path)
         print("✅ Video downloaded successfully.")
@@ -2887,13 +2922,36 @@ def post_video(request):
         }
     }
 
-    init_response = requests.post(url, headers=headers, json=payload)
-    upload_response = None  # Initialize upload_response
+    try:
+        init_response = requests.post(url, headers=headers, json=payload)
+        upload_response = None  # Initialize upload_response
+        result = None  # Initialize result variable
+    except requests.exceptions.RequestException as e:
+        print(f"❌ Failed to connect to TikTok API: {str(e)}")
+        result = {
+            "error": "Failed to connect to TikTok API",
+            "status_code": 500,
+            "details": f"Network error: {str(e)}"
+        }
+        shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+        return JsonResponse(result, status=500)
     
     if init_response.ok:
         print("✅ Video publish initiated.")
         print(json.dumps(init_response.json(), indent=2))
-        result = init_response.json()
+        init_result = init_response.json()
+        
+        # Validate TikTok API response
+        if 'data' not in init_result or 'upload_url' not in init_result['data']:
+            print("❌ Invalid TikTok API response - missing upload_url")
+            result = {
+                "error": "Invalid TikTok API response",
+                "status_code": 500,
+                "details": "TikTok API did not return upload URL"
+            }
+            shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+            return JsonResponse(result, status=500)
+        
         # === Get video file size ===
         video_size = os.path.getsize(local_video_path)
 
@@ -2905,9 +2963,19 @@ def post_video(request):
         }
 
         # === Read binary data and upload ===
-        with open(local_video_path, "rb") as f:
-            print(f"Uploading {local_video_path} to TikTok ({video_size} bytes)...")
-            upload_response = requests.put(result['data']['upload_url'], headers=headers, data=f)
+        try:
+            with open(local_video_path, "rb") as f:
+                print(f"Uploading {local_video_path} to TikTok ({video_size} bytes)...")
+                upload_response = requests.put(init_result['data']['upload_url'], headers=headers, data=f)
+        except requests.exceptions.RequestException as e:
+            print(f"❌ Failed to upload to TikTok: {str(e)}")
+            result = {
+                "error": "Failed to upload to TikTok",
+                "status_code": 500,
+                "details": f"Upload error: {str(e)}"
+            }
+            shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+            return JsonResponse(result, status=500)
 
         if upload_response.ok:
             print("Upload successful!")
@@ -2916,11 +2984,25 @@ def post_video(request):
             print("Upload failed")
             print(f"Status Code: {upload_response.status_code}")
             print(upload_response.text or upload_response.content or upload_response.reason)
-            result = {
-                "error": "Failed to upload video to TikTok",
-                "status_code": upload_response.status_code,
-                "details": upload_response.text or upload_response.reason
-            }
+            
+            # Handle TikTok API rate limits during upload
+            if upload_response.status_code == 429:
+                print("⚠️ TikTok API rate limit exceeded during upload")
+                result = {
+                    "error": "TikTok API rate limit exceeded",
+                    "status_code": 429,
+                    "details": "Too many requests to TikTok API. Please try again later.",
+                    "rate_limited": True
+                }
+                # Return rate limit error immediately
+                shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+                return JsonResponse(result, status=429)
+            else:
+                result = {
+                    "error": "Failed to upload video to TikTok",
+                    "status_code": upload_response.status_code,
+                    "details": upload_response.text or upload_response.reason
+                }
     else:
         TikTokUploadHistory.objects.create(
             user_id=user.id,
@@ -2929,17 +3011,48 @@ def post_video(request):
         print("Failed to publish video.")
         print(init_response.status_code)
         print(init_response.text)
-        result = {
-            "error": "Failed to publish video.",
-            "status_code": init_response.status_code,
-            "details": init_response.text
-        }
+        
+        # Handle TikTok API rate limits during initialization
+        if init_response.status_code == 429:
+            print("⚠️ TikTok API rate limit exceeded during initialization")
+            result = {
+                "error": "TikTok API rate limit exceeded",
+                "status_code": 429,
+                "details": "Too many requests to TikTok API. Please try again later.",
+                "rate_limited": True
+            }
+            # Return rate limit error immediately
+            shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+            return JsonResponse(result, status=429)
+        else:
+            result = {
+                "error": "Failed to publish video.",
+                "status_code": init_response.status_code,
+                "details": init_response.text
+            }
 
     shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
 
     # Determine success based on upload response if publish was successful, otherwise based on init response
     success = init_response.ok and (upload_response.ok if upload_response else False)
-    return JsonResponse(result, status=200 if success else 500)
+    
+    # Ensure result is always defined
+    if result is None:
+        result = {
+            "error": "Unknown error occurred during video posting",
+            "status_code": 500,
+            "details": "An unexpected error occurred"
+        }
+    
+    # Return appropriate status code based on the response
+    if success:
+        return JsonResponse(result, status=200)
+    else:
+        # Check if it's a rate limit error
+        if isinstance(result, dict) and result.get('rate_limited'):
+            return JsonResponse(result, status=429)
+        else:
+            return JsonResponse(result, status=500)
 
 
 @csrf_exempt
@@ -2959,6 +3072,7 @@ def post_ugc_video(request):
         
     try:
         data = json.loads(request.body)
+        print(f"POST UGC Video - Received data: {data}")
     except json.JSONDecodeError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     
@@ -2966,6 +3080,12 @@ def post_ugc_video(request):
     caption = data.get('caption')
     ugc_video_id = data.get('ugc_video_id')
     selected_account_id = data.get('selected_account_id', None)
+    
+    print(f"POST UGC Video - Parsed data:")
+    print(f"  Email: {email}")
+    print(f"  Caption: {caption}")
+    print(f"  UGC Video ID: {ugc_video_id} (type: {type(ugc_video_id)})")
+    print(f"  Selected Account ID: {selected_account_id}")
     
     if not email:
         return JsonResponse({"error": "Email is required"}, status=400)
@@ -2975,28 +3095,92 @@ def post_ugc_video(request):
     
     try:
         user = User.objects.get(email=email)
+        print(f"POST UGC Video - Found user: {user.id}")
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
 
     # Check if ugc_video_id looks like a temporary ID (starts with 'temp-')
+    # This handles cases where the frontend sends a temp_id that doesn't exist in the database
+    # (e.g., if the video creation failed or was deleted)
     if isinstance(ugc_video_id, str) and ugc_video_id.startswith('temp-'):
+        print(f"POST UGC Video - Looking for temp_id: {ugc_video_id}")
         # Try to find the UGC video by temp_id
         try:
             ugc_video = GeneratedUGCMedia.objects.get(temp_id=ugc_video_id, user=user)
+            print(f"POST UGC Video - Found UGC video by temp_id: {ugc_video.id}")
         except GeneratedUGCMedia.DoesNotExist:
-            return JsonResponse({"error": "UGC video not found or doesn't belong to user"}, status=404)
+            print(f"POST UGC Video - UGC video not found with temp_id: {ugc_video_id}")
+            # Try to find the latest successful UGC video as fallback
+            # This prevents the user from getting a 404 error when they have valid videos
+            latest_ugc = GeneratedUGCMedia.objects.filter(
+                user=user, 
+                status="SUCCEEDED",
+                file__isnull=False
+            ).exclude(file="").order_by('-created_at').first()
+            
+            if latest_ugc:
+                print(f"POST UGC Video - Using latest successful UGC video as fallback: {latest_ugc.id}")
+                ugc_video = latest_ugc
+            else:
+                # Get list of available UGC videos for the user
+                available_videos = GeneratedUGCMedia.objects.filter(
+                    user=user, 
+                    status="SUCCEEDED",
+                    file__isnull=False
+                ).exclude(file="").values_list('id', flat=True)[:5]
+                
+                available_ids = list(available_videos)
+                
+                return JsonResponse({
+                    "error": f"UGC video with temp_id '{ugc_video_id}' not found. No successful UGC videos available for posting.",
+                    "suggestion": "Try using one of these available video IDs instead: " + ", ".join(map(str, available_ids)) if available_ids else "No successful UGC videos found for this user."
+                }, status=404)
     else:
-        # Try to find by numeric ID
+        # Try to find by numeric ID - convert to int if it's a string
         try:
+            if isinstance(ugc_video_id, str):
+                ugc_video_id = int(ugc_video_id)
+            print(f"POST UGC Video - Looking for ID: {ugc_video_id}")
             ugc_video = GeneratedUGCMedia.objects.get(id=ugc_video_id, user=user)
-        except GeneratedUGCMedia.DoesNotExist:
-            return JsonResponse({"error": "UGC video not found or doesn't belong to user"}, status=404)
+            print(f"POST UGC Video - Found UGC video by ID: {ugc_video.id}")
+        except (GeneratedUGCMedia.DoesNotExist, ValueError) as e:
+            print(f"POST UGC Video - UGC video not found with ID: {ugc_video_id}, error: {str(e)}")
+            # Try to find the latest successful UGC video as fallback
+            latest_ugc = GeneratedUGCMedia.objects.filter(
+                user=user, 
+                status="SUCCEEDED",
+                file__isnull=False
+            ).exclude(file="").order_by('-created_at').first()
+            
+            if latest_ugc:
+                print(f"POST UGC Video - Using latest successful UGC video as fallback: {latest_ugc.id}")
+                ugc_video = latest_ugc
+            else:
+                # Get list of available UGC videos for the user
+                available_videos = GeneratedUGCMedia.objects.filter(
+                    user=user, 
+                    status="SUCCEEDED",
+                    file__isnull=False
+                ).exclude(file="").values_list('id', flat=True)[:5]
+                
+                available_ids = list(available_videos)
+                
+                return JsonResponse({
+                    "error": f"UGC video with ID '{ugc_video_id}' not found. No successful UGC videos available for posting.",
+                    "suggestion": "Try using one of these available video IDs instead: " + ", ".join(map(str, available_ids)) if available_ids else "No successful UGC videos found for this user."
+                }, status=404)
     
+    print(f"POST UGC Video - UGC video status: {ugc_video.status}")
     if ugc_video.status != "SUCCEEDED":
         return JsonResponse({"error": f"UGC video is not ready for posting. Status: {ugc_video.status}"}, status=400)
     
     if not ugc_video.file:
         return JsonResponse({"error": "UGC video file not found"}, status=400)
+    
+    # If we used a fallback video, include that information in the response
+    fallback_info = ""
+    if ugc_video_id != str(ugc_video.id):
+        fallback_info = f" (using fallback video ID: {ugc_video.id})"
 
     # Get TikTok access token using the helper function
     ACCESS_TOKEN, account = get_tiktok_access_token(user, selected_account_id)
@@ -3023,8 +3207,31 @@ def post_ugc_video(request):
         secure=True
     )
 
+    # Handle corrupted filenames with .part.minio extension
+    original_ugc_video_file = ugc_video.file
+    video_file_to_download = ugc_video.file
+    if '.part.minio' in ugc_video.file:
+        # Try to find the correct file by removing the .part.minio extension
+        corrected_video_file = ugc_video.file.replace('.part.minio', '')
+        print(f"Detected corrupted UGC filename: {ugc_video.file}")
+        print(f"Attempting to use corrected filename: {corrected_video_file}")
+        
+        # Check if the corrected file exists in MinIO
+        try:
+            client.stat_object(BUCKET_HETZNER, corrected_video_file)
+            video_file_to_download = corrected_video_file
+            print(f"✅ Found corrected UGC file in MinIO: {corrected_video_file}")
+        except Exception as e:
+            print(f"❌ Corrected UGC file not found: {corrected_video_file}")
+            # Try the original filename as fallback
+            try:
+                client.stat_object(BUCKET_HETZNER, original_ugc_video_file)
+                print(f"✅ Original UGC file found in MinIO: {original_ugc_video_file}")
+            except Exception as e2:
+                return JsonResponse({"error": f"UGC video file not found in MinIO. Original: {original_ugc_video_file}, Corrected: {corrected_video_file}"}, status=404)
+
     try:
-        client.fget_object(BUCKET_HETZNER, ugc_video.file, local_video_path)
+        client.fget_object(BUCKET_HETZNER, video_file_to_download, local_video_path)
     except Exception as e:
         return JsonResponse({"error": f"Failed to download UGC video: {str(e)}"}, status=500)
 
@@ -3081,36 +3288,77 @@ def post_ugc_video(request):
             
             # Record successful upload
             TikTokUploadHistory.objects.create(
-                user_id=user.id,
-                video_id=ugc_video_id
+                user=user,
+                video_id=str(ugc_video_id)
             )
             
-            result = {"message": "UGC video uploaded successfully to TikTok"}
+            result = {
+                "message": f"UGC video uploaded successfully to TikTok{fallback_info}",
+                "video_id": ugc_video.id,
+                "used_fallback": ugc_video_id != str(ugc_video.id)
+            }
         else:
             print("UGC Video upload failed")
             print(f"Status Code: {upload_response.status_code}")
             print(upload_response.text or upload_response.content or upload_response.reason)
-            result = {
-                "error": "Failed to upload UGC video to TikTok",
-                "status_code": upload_response.status_code,
-                "details": upload_response.text or upload_response.reason
-            }
+            
+            # Handle TikTok API rate limits during upload
+            if upload_response.status_code == 429:
+                print("⚠️ TikTok API rate limit exceeded during UGC video upload")
+                result = {
+                    "error": "TikTok API rate limit exceeded",
+                    "status_code": 429,
+                    "details": "Too many requests to TikTok API. Please try again later.",
+                    "rate_limited": True
+                }
+                # Return rate limit error immediately
+                shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+                return JsonResponse(result, status=429)
+            else:
+                result = {
+                    "error": "Failed to upload UGC video to TikTok",
+                    "status_code": upload_response.status_code,
+                    "details": upload_response.text or upload_response.reason
+                }
     else:
         print("Failed to publish UGC video.")
         print(init_response.status_code)
         print(init_response.text)
-        result = {
-            "error": "Failed to publish UGC video.",
-            "status_code": init_response.status_code,
-            "details": init_response.text
-        }
+        
+        # Handle TikTok API rate limits during initialization
+        if init_response.status_code == 429:
+            print("⚠️ TikTok API rate limit exceeded during UGC video initialization")
+            result = {
+                "error": "TikTok API rate limit exceeded",
+                "status_code": 429,
+                "details": "Too many requests to TikTok API. Please try again later.",
+                "rate_limited": True
+            }
+            # Return rate limit error immediately
+            shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+            return JsonResponse(result, status=429)
+        else:
+            result = {
+                "error": "Failed to publish UGC video.",
+                "status_code": init_response.status_code,
+                "details": init_response.text
+            }
 
     # Cleanup local files
     shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
 
     # Determine success
     success = init_response.ok and (upload_response.ok if upload_response else False)
-    return JsonResponse(result, status=200 if success else 500)
+    
+    # Return appropriate status code based on the response
+    if success:
+        return JsonResponse(result, status=200)
+    else:
+        # Check if it's a rate limit error
+        if isinstance(result, dict) and result.get('rate_limited'):
+            return JsonResponse(result, status=429)
+        else:
+            return JsonResponse(result, status=500)
 
 
 @csrf_exempt
@@ -3428,7 +3676,7 @@ def delete_campaign_caption(request, campaign_id):
 @jwt_auth_required
 def update_demo_campaign(request, campaign_id):
     """
-    Update campaign with new demo and regenerate video
+    Update campaign with selected demo videos for array-based processing
     """
     if request.method != "PATCH":
         return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
@@ -3443,25 +3691,9 @@ def update_demo_campaign(request, campaign_id):
     except json.JSONDecodeError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
 
-    demo_id = data.get('demoId')
-    if not demo_id:
-        return JsonResponse({"error": "Demo ID is required"}, status=400)
-
-    # Validate demo exists
-    try:
-        new_demo = DemoVideos.objects.get(id=demo_id)
-    except DemoVideos.DoesNotExist:
-        return JsonResponse({"error": "Demo not found"}, status=404)
-
-    # Check if the same demo is already used
-    if campaign.demo and campaign.demo.id == demo_id:
-        return JsonResponse({
-            "message": "This demo is already used in this campaign",
-            "campaign_id": campaign.id,
-            "demo_id": demo_id,
-            "status": "no_change"
-        }, status=200)
-
+    # Get demo video arrays from request
+    demo_video_ids = data.get('demoVideoIds', [])
+    
     # Check for existing pending tasks and handle stuck tasks
     from django.utils import timezone
     from datetime import timedelta
@@ -3496,42 +3728,33 @@ def update_demo_campaign(request, campaign_id):
             "error": f"There is already one campaign video in generation. Task has been running for {minutes_running} minutes. Try again later!"
         }, status=429)
 
-    # Update campaign with new demo
-    campaign.demo = new_demo
-    campaign.status = "PENDING"
-    campaign.save()
+    # Update demo video arrays
+    if demo_video_ids:
+        try:
+            demo_videos = DemoVideos.objects.filter(id__in=demo_video_ids, user=campaign.user)
+            if len(demo_videos) != len(demo_video_ids):
+                return JsonResponse({"error": "Some demo videos not found or don't belong to user"}, status=404)
+            campaign.demo_videos.set(demo_videos)
+        except Exception as e:
+            return JsonResponse({"error": f"Error updating demo videos: {str(e)}"}, status=400)
+    else:
+        # Clear demo videos if empty array is provided
+        campaign.demo_videos.clear()
 
-    # Prepare task parameters - maintain existing video and uploaded_video if they exist
-    task_video_id = campaign.video.id if campaign.video else None
-    task_demo_id = new_demo.id
-    task_uploaded_video_id = campaign.uploaded_video.id if campaign.uploaded_video else None
+    # Save campaign changes
+    campaign.save()
     
-    try:
-        # Start the video processing task
-        task = process_campaign_video_task.delay(
-            campaign.id, 
-            task_video_id, 
-            task_demo_id,
-            task_uploaded_video_id
-        )
-        campaign.task_id = task.id
-        campaign.save()
-        
-        return JsonResponse({
-            "message": "Demo updated and video processing started",
-            "campaign_id": campaign.id,
-            "task_id": task.id,
-            "demo_id": demo_id,
-            "status": "processing"
-        }, status=202)
-        
-    except Exception as e:
-        # If task creation fails, revert the demo change
-        campaign.status = "FAILED"
-        campaign.save()
-        return JsonResponse({
-            "error": f"Failed to start video processing: {str(e)}"
-        }, status=500)
+    # Generate response with updated video arrays information
+    updated_demo_ids = list(campaign.demo_videos.values_list('id', flat=True))
+    
+    return JsonResponse({
+        "message": "Campaign demo video arrays updated successfully",
+        "campaign_id": campaign.id,
+        "updated_video_arrays": {
+            "demo_video_ids": updated_demo_ids
+        },
+        "status": "updated"
+    }, status=200)
 
 
 @csrf_exempt
@@ -3729,18 +3952,6 @@ def update_campaign_hooks(request, campaign_id):
     except Exception as e:
         return JsonResponse({"error": f"Failed to update hooks: {str(e)}"}, status=500)
 
-@shared_task(bind=True)
-def test_task(self, campaign_id):
-    """Simple test task to verify Celery execution"""
-    try:
-        from .models import Campaigns
-        campaign = Campaigns.objects.get(id=campaign_id)
-        campaign.status = "TEST_SUCCESS"
-        campaign.save()
-        return "Test task completed successfully"
-    except Exception as e:
-        return f"Test task failed: {str(e)}"
-
 @csrf_exempt
 @jwt_auth_required
 def get_campaign_videos(request, campaign_id):
@@ -3912,3 +4123,191 @@ def get_campaign_demo_videos(request, campaign_id):
     }
     
     return JsonResponse(response_data, safe=False, status=200)
+
+@csrf_exempt
+@jwt_auth_required
+def get_account_access_token(request):
+    """
+    Retrieve the access token for a specific TikTok account
+    """
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+        account_id = data.get("account_id")
+        
+        if not email or not account_id:
+            return JsonResponse({
+                "error": "Bad request",
+                "message": "Email and account_id are required"
+            }, status=400)
+        
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({
+                "error": "Unauthorized",
+                "message": "User not found"
+            }, status=401)
+        
+        try:
+            account = UserTikTokAccounts.objects.get(
+                user=user,
+                id=account_id
+            )
+            
+            return JsonResponse({
+                "access_token": account.access_token,
+                "account_id": str(account_id),
+                "email": email
+            }, status=200)
+            
+        except UserTikTokAccounts.DoesNotExist:
+            return JsonResponse({
+                "error": "Account not found",
+                "message": "No TikTok account found with the specified ID"
+            }, status=404)
+            
+    except json.JSONDecodeError:
+        return JsonResponse({
+            "error": "Bad request",
+            "message": "Invalid JSON format"
+        }, status=400)
+    except Exception as e:
+        return JsonResponse({
+            "error": "Internal server error",
+            "message": "Failed to retrieve access token"
+        }, status=500)
+
+
+@csrf_exempt
+@jwt_auth_required
+def get_account_refresh_token(request):
+    """
+    Retrieve the refresh token for a specific TikTok account
+    """
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+        account_id = data.get("account_id")
+        
+        if not email or not account_id:
+            return JsonResponse({
+                "error": "Bad request",
+                "message": "Email and account_id are required"
+            }, status=400)
+        
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({
+                "error": "Unauthorized",
+                "message": "User not found"
+            }, status=401)
+        
+        try:
+            account = UserTikTokAccounts.objects.get(
+                user=user,
+                id=account_id
+            )
+            
+            return JsonResponse({
+                "refresh_token": account.refresh_token,
+                "account_id": str(account_id),
+                "email": email
+            }, status=200)
+            
+        except UserTikTokAccounts.DoesNotExist:
+            return JsonResponse({
+                "error": "Account not found",
+                "message": "No TikTok account found with the specified ID"
+            }, status=404)
+            
+    except json.JSONDecodeError:
+        return JsonResponse({
+            "error": "Bad request",
+            "message": "Invalid JSON format"
+        }, status=400)
+    except Exception as e:
+        return JsonResponse({
+            "error": "Internal server error",
+            "message": "Failed to retrieve refresh token"
+        }, status=500)
+
+
+@csrf_exempt
+@jwt_auth_required
+def update_account_tokens(request):
+    """
+    Update the access and refresh tokens for a specific TikTok account
+    """
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+        account_id = data.get("account_id")
+        access_token = data.get("access_token")
+        refresh_token = data.get("refresh_token")
+        
+        if not email or not account_id or not access_token or not refresh_token:
+            return JsonResponse({
+                "error": "Bad request",
+                "message": "Email, account_id, access_token, and refresh_token are required"
+            }, status=400)
+        
+        # Validate token format (basic validation)
+        if len(access_token) < 10 or len(refresh_token) < 10:
+            return JsonResponse({
+                "error": "Bad request",
+                "message": "Invalid token format or missing required fields"
+            }, status=400)
+        
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({
+                "error": "Unauthorized",
+                "message": "User not found"
+            }, status=401)
+        
+        try:
+            account = UserTikTokAccounts.objects.get(
+                user=user,
+                id=account_id
+            )
+            
+            # Update tokens
+            account.access_token = access_token
+            account.refresh_token = refresh_token
+            account.save()
+            
+            return JsonResponse({
+                "success": True,
+                "message": "Tokens updated successfully",
+                "account_id": str(account_id),
+                "updated_at": timezone.now().isoformat()
+            }, status=200)
+            
+        except UserTikTokAccounts.DoesNotExist:
+            return JsonResponse({
+                "error": "Account not found",
+                "message": "No TikTok account found with the specified ID"
+            }, status=404)
+            
+    except json.JSONDecodeError:
+        return JsonResponse({
+            "error": "Bad request",
+            "message": "Invalid JSON format"
+        }, status=400)
+    except Exception as e:
+        return JsonResponse({
+            "error": "Internal server error",
+            "message": "Failed to update tokens"
+        }, status=500)

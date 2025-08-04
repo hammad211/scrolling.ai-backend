@@ -207,7 +207,7 @@ def create_concat_file(video_paths, file_path):
             f.write(f"file '{os.path.abspath(path)}'\n")
 
 
-def concatenate_videos(concat_file_path, output_path):
+def concatenate_videos(concat_file_path, output_path, max_size_mb=50):
     print("Concatenating videos...")
     
     # Check if concat file exists
@@ -228,6 +228,9 @@ def concatenate_videos(concat_file_path, output_path):
             print(f"  {i+1}. {path} - FILE NOT FOUND!")
             return False
     
+    # Create temporary output path for initial concatenation
+    temp_output_path = output_path.replace('.mp4', '_temp.mp4')
+    
     try:
         result = subprocess.run([
             "ffmpeg", "-y",
@@ -235,24 +238,40 @@ def concatenate_videos(concat_file_path, output_path):
             "-safe", "0",
             "-i", concat_file_path,
             "-c", "copy",
-            output_path
+            temp_output_path
         ], check=True, capture_output=True, text=True)
         
         # Check if output file was created and has content
-        if os.path.exists(output_path):
-            output_size = os.path.getsize(output_path)
-            print(f"Final video size: {output_size} bytes")
-            
-            if output_size == 0:
-                print(f"ERROR: Final video {output_path} is empty!")
-                print(f"FFmpeg stderr: {result.stderr}")
+        if not os.path.exists(temp_output_path) or os.path.getsize(temp_output_path) == 0:
+            print(f"ERROR: Concatenated video {temp_output_path} is empty or missing!")
+            print(f"FFmpeg stderr: {result.stderr}")
+            return False
+        
+        temp_size = os.path.getsize(temp_output_path)
+        print(f"Concatenated video size: {temp_size} bytes")
+        
+        # Apply compression if needed
+        if not compress_video_if_large(temp_output_path, output_path, max_size_mb):
+            print(f"WARNING: Failed to compress concatenated video, using uncompressed version")
+            # If compression fails, use the uncompressed version
+            try:
+                shutil.copy2(temp_output_path, output_path)
+                print(f"Using uncompressed video: {output_path}")
+            except Exception as e:
+                print(f"ERROR: Failed to copy uncompressed video: {e}")
                 return False
-            else:
-                print(f"Final video saved to: {output_path} - {output_size} bytes")
-                return True
+        
+        # Clean up temporary file
+        if os.path.exists(temp_output_path):
+            os.remove(temp_output_path)
+        
+        # Final validation
+        if os.path.exists(output_path):
+            final_size = os.path.getsize(output_path)
+            print(f"Final video saved to: {output_path} - {final_size} bytes")
+            return True
         else:
             print(f"ERROR: Final video {output_path} was not created!")
-            print(f"FFmpeg stderr: {result.stderr}")
             return False
             
     except subprocess.CalledProcessError as e:
@@ -262,6 +281,119 @@ def concatenate_videos(concat_file_path, output_path):
     except Exception as e:
         print(f"ERROR: Unexpected error during concatenation: {e}")
         return False
+
+def compress_video_if_large(input_path, output_path, max_size_mb=50):
+    """
+    Compress video if it's larger than the specified size while maintaining quality.
+    
+    Args:
+        input_path (str): Path to input video file
+        output_path (str): Path to output compressed video file
+        max_size_mb (int): Maximum file size in MB before compression is applied
+        
+    Returns:
+        bool: True if compression was successful or not needed, False otherwise
+    """
+    if not os.path.exists(input_path):
+        print(f"ERROR: Input file {input_path} does not exist!")
+        return False
+    
+    input_size = os.path.getsize(input_path)
+    input_size_mb = input_size / (1024 * 1024)
+    max_size_bytes = max_size_mb * 1024 * 1024
+    
+    print(f"Input video size: {input_size_mb:.2f} MB")
+    
+    # If file is already small enough, just copy it
+    if input_size <= max_size_bytes:
+        print(f"Video size ({input_size_mb:.2f} MB) is within acceptable range, no compression needed")
+        try:
+            shutil.copy2(input_path, output_path)
+            return True
+        except Exception as e:
+            print(f"ERROR: Failed to copy video: {e}")
+            return False
+    
+    print(f"Video size ({input_size_mb:.2f} MB) exceeds {max_size_mb} MB, applying compression...")
+    
+    # Try multiple compression strategies with increasing aggressiveness
+    compression_strategies = [
+        # Strategy 1: High quality compression
+        {
+            "preset": "slow",
+            "crf": "20",
+            "audio_bitrate": "128k"
+        },
+        # Strategy 2: Medium quality compression
+        {
+            "preset": "medium", 
+            "crf": "23",
+            "audio_bitrate": "96k"
+        },
+        # Strategy 3: More aggressive compression
+        {
+            "preset": "fast",
+            "crf": "26", 
+            "audio_bitrate": "64k"
+        }
+    ]
+    
+    for i, strategy in enumerate(compression_strategies, 1):
+        print(f"Trying compression strategy {i}: preset={strategy['preset']}, crf={strategy['crf']}")
+        
+        try:
+            result = subprocess.run([
+                "ffmpeg", "-y",
+                "-i", input_path,
+                "-c:v", "libx264",
+                "-preset", strategy["preset"],
+                "-crf", strategy["crf"],
+                "-c:a", "aac",
+                "-b:a", strategy["audio_bitrate"],
+                "-movflags", "+faststart",
+                output_path
+            ], check=True, capture_output=True, text=True)
+            
+            # Check if output file was created and has content
+            if os.path.exists(output_path):
+                output_size = os.path.getsize(output_path)
+                output_size_mb = output_size / (1024 * 1024)
+                compression_ratio = (1 - output_size / input_size) * 100
+                
+                print(f"Compressed video size: {output_size_mb:.2f} MB")
+                print(f"Compression ratio: {compression_ratio:.1f}%")
+                
+                if output_size == 0:
+                    print(f"ERROR: Compressed video {output_path} is empty!")
+                    continue
+                elif output_size > max_size_bytes * 1.5:  # If still too large, try next strategy
+                    print(f"Video still too large ({output_size_mb:.2f} MB), trying next strategy...")
+                    continue
+                else:
+                    print(f"✅ Video compressed successfully with strategy {i}: {output_path} ({output_size_mb:.2f} MB)")
+                    return True
+            else:
+                print(f"ERROR: Compressed video {output_path} was not created!")
+                continue
+                
+        except subprocess.CalledProcessError as e:
+            print(f"ERROR: FFmpeg compression strategy {i} failed with return code {e.returncode}")
+            print(f"FFmpeg stderr: {e.stderr}")
+            continue
+        except Exception as e:
+            print(f"ERROR: Unexpected error during compression strategy {i}: {e}")
+            continue
+    
+    # If all strategies failed, try a simple copy as fallback
+    print("All compression strategies failed, using original video as fallback")
+    try:
+        shutil.copy2(input_path, output_path)
+        print(f"Fallback: Copied original video to {output_path}")
+        return True
+    except Exception as e:
+        print(f"ERROR: Fallback copy also failed: {e}")
+        return False
+
 
 def remove_folders_and_files(user_folder):
     if os.path.exists(user_folder):
