@@ -8,34 +8,34 @@ class Command(BaseCommand):
         # Hardcoded data from your CSV file
         pricing_plans_data = [
             {
-                'price_id': 'price_1RJ7gqJDGk7W7qfEx2Lzt6b7',
+                'price_id': 'price_1RJ7gqJDGk7W7qfEx2Lzt6b7',  # You need to update this to the correct Ultra pro price ID
                 'name': 'Ultra',
                 'currency': 'usd',
                 'interval': 'month',
-                'description': 'Ultra plan',
-                'amount': 78.0,
+                'description': 'Ultra subscription plan - $95/month',
+                'amount': 95.0,  # Updated to match dashboard
                 'avatars': 10,
                 'campaigns': 10,
                 'videos': 10
             },
             {
-                'price_id': 'price_1RIrdQJDGk7W7qfEkfOmUqxr',
+                'price_id': 'price_1RIrdQJDGk7W7qfEkfOmUqxr',  # You need to update this to the correct Pro Plan price ID
                 'name': 'Pro',
                 'currency': 'usd',
                 'interval': 'month',
-                'description': 'Pro plan',
-                'amount': 20.0,
+                'description': 'Pro subscription plan - $49/month',
+                'amount': 49.0,  # Updated to match dashboard
                 'avatars': 10,
                 'campaigns': 10,
                 'videos': 10
             },
             {
-                'price_id': 'price_1RIrdPJDGk7W7qfEamXSLEeU',
+                'price_id': 'price_1RIrdPJDGk7W7qfEamXSLEeU',  # You need to update this to the correct Basic Plan price ID
                 'name': 'Basic',
                 'currency': 'usd',
                 'interval': 'month',
-                'description': 'Basic plan',
-                'amount': 10.0,
+                'description': 'Basic subscription plan - $19/month',
+                'amount': 19.0,  # Updated to match dashboard
                 'avatars': 10,
                 'campaigns': 10,
                 'videos': 10

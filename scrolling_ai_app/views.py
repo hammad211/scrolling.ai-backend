@@ -177,20 +177,27 @@ class CreateUserView(APIView):
 @jwt_auth_required
 def get_all_plans(request):
     try:
-        prices = stripe.Price.list(limit=3)
-
+        # Get all active products first
+        products = stripe.Product.list(active=True)
+        
         plans = []
-        for price in prices['data']:
-            product = stripe.Product.retrieve(price['product'])
-            plans.append({
-                "id": price.id,
-                "currency": price.currency,
-                "interval": price.recurring['interval'] if 'recurring' in price else None,
-                "amount": price.unit_amount / 100,
-                "product_name": product.name,
-                "product_description": product.description,
-            })
+        for product in products['data']:
+            # Get the active price for each product
+            prices = stripe.Price.list(product=product.id, active=True, limit=1)
+            if prices['data']:
+                price = prices['data'][0]
+                plans.append({
+                    "id": price.id,
+                    "currency": price.currency,
+                    "interval": price.recurring['interval'] if 'recurring' in price else None,
+                    "amount": price.unit_amount / 100,
+                    "product_name": product.name,
+                    "product_description": product.description,
+                })
 
+        # Sort plans by amount to ensure consistent order
+        plans.sort(key=lambda x: x['amount'], reverse=True)
+        
         return JsonResponse({"plans": plans})
     
     except Exception as e:
@@ -1773,7 +1780,7 @@ def create_ad_video(request):
 
     try:
         subscription = Subscription.objects.get(user_id=user.id)
-        subscription_video_count = subscription.videos
+        subscription_video_count = subscription.campaigns
         if subscription_video_count == 0:
             return JsonResponse({"error": "Videos limit exceeded, please upgrade subscription!"}, status=400)
     except User.DoesNotExist:
@@ -1817,7 +1824,7 @@ def create_ad_video(request):
             "error": f"There is already one video in generation. Task has been running for {minutes_running} minutes. Try again later!"
         }, status=429)
     
-    subscription.videos -= 1
+    subscription.campaigns -= 1
     subscription.save()
     media = GeneratedMedia.objects.create(
         user=user,
@@ -1839,7 +1846,7 @@ def create_ad_video(request):
         }, status=202)
     except Exception as e:
         # If task creation fails, revert the subscription deduction and delete the media
-        subscription.videos += 1
+        subscription.campaigns += 1
         subscription.save()
         media.delete()
         
@@ -1871,7 +1878,7 @@ def create_UGC_ad_video(request):
 
     try:
         subscription = Subscription.objects.get(user_id=user.id)
-        subscription_video_count = subscription.videos
+        subscription_video_count = subscription.campaigns
         if subscription_video_count == 0:
             return JsonResponse({"error": "Videos limit exceeded, please upgrade subscription!"}, status=400)
     except User.DoesNotExist:
@@ -1915,7 +1922,7 @@ def create_UGC_ad_video(request):
             "error": f"There is already one video in generation. Task has been running for {minutes_running} minutes. Try again later!"
         }, status=429)
     
-    subscription.videos -= 1
+    subscription.campaigns -= 1
     subscription.save()
     media = GeneratedUGCMedia.objects.create(
         user=user,
@@ -1939,7 +1946,7 @@ def create_UGC_ad_video(request):
         }, status=202)
     except Exception as e:
         # If task creation fails, revert the subscription deduction and delete the media
-        subscription.videos += 1
+        subscription.campaigns += 1
         subscription.save()
         media.delete()
         
