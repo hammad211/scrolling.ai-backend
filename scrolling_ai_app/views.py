@@ -1584,18 +1584,15 @@ def upload_tiktok_sound(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
 
-    email = request.POST.get("email")
+    # Get the authenticated user from the request
+    user = request.user
+    
     name = request.POST.get("name")
     audio_file = request.FILES.get("audio_file")
     image_file = request.FILES.get("image_file")
 
-    if not email or not name or not audio_file or not image_file:
-        return JsonResponse({"error": "Missing required fields: email, name, audio_file, or image_file"}, status=400)
-
-    try:
-        user = User.objects.get(email=email)
-    except User.DoesNotExist:
-        return JsonResponse({"error": "User not found"}, status=404)
+    if not name or not audio_file or not image_file:
+        return JsonResponse({"error": "Missing required fields: name, audio_file, or image_file"}, status=400)
 
     # Validate audio file type
     audio_mime_type, _ = mimetypes.guess_type(audio_file.name)
@@ -1696,8 +1693,8 @@ def get_tiktok_sounds(request):
         # Get user from JWT token
         user = request.user
         
-        # Get all sounds for the user
-        sounds = TikTokSound.objects.filter(user=user).order_by('-created_at')
+        # Get all sounds (global/default sounds available to all users)
+        sounds = TikTokSound.objects.all().order_by('-created_at')
         
         # Create MinIO client for presigned URLs
         client = create_robust_minio_client()
