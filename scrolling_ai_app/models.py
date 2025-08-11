@@ -183,6 +183,10 @@ class Campaigns(models.Model):
     demo_videos = models.ManyToManyField(DemoVideos, blank=True, related_name='demo_campaigns')
     uploaded_videos = models.ManyToManyField(UploadedVideos, blank=True, related_name='uploaded_campaigns')
     
+    # Sound arrays for random selection
+    tiktok_sounds = models.ManyToManyField('TikTokSound', blank=True, related_name='sound_campaigns')
+    user_audios = models.ManyToManyField('UserAudio', blank=True, related_name='audio_campaigns')
+    
     # Array to store generated video IDs for each scheduled post
     generated_video_ids = ArrayField(
         models.CharField(max_length=100), 
@@ -227,6 +231,37 @@ class TikTokUploadHistory(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     video_id = models.CharField(max_length=255, null=True, blank=True)
     uploaded_at = models.DateTimeField(auto_now_add=True)
+
+
+class TikTokSound(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sounds')
+    name = models.CharField(max_length=255, help_text="Name of the sound")
+    audio_file = models.TextField(help_text="Path to the audio file in storage")
+    image = models.TextField(help_text="Path to the sound image in storage")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.name} - {self.user.email}"
+
+    class Meta:
+        ordering = ['-created_at']
+
+
+class UserAudio(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_audios')
+    name = models.CharField(max_length=255, help_text="Name of the audio file")
+    audio_file = models.TextField(help_text="Path to the audio file in storage")
+    file_size = models.BigIntegerField(help_text="Size of the audio file in bytes", null=True, blank=True)
+    duration = models.FloatField(help_text="Duration of the audio in seconds", null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.name} - {self.user.email}"
+
+    class Meta:
+        ordering = ['-created_at']
 
 
 # class UserMediaMapping(models.Model):

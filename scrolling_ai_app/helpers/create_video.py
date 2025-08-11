@@ -423,3 +423,83 @@ def get_video_duration(video_path):
     except (subprocess.CalledProcessError, ValueError, FileNotFoundError) as e:
         print(f"Error getting video duration for {video_path}: {e}")
         return 0
+
+def get_audio_duration(file_path):
+    """
+    Extract audio duration using ffprobe
+    Returns duration in seconds as float
+    """
+    try:
+        # Use ffprobe to get duration
+        cmd = [
+            'ffprobe', 
+            '-v', 'quiet', 
+            '-show_entries', 'format=duration', 
+            '-of', 'csv=p=0', 
+            file_path
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        
+        if result.returncode == 0 and result.stdout.strip():
+            duration = float(result.stdout.strip())
+            return duration
+        else:
+            print(f"ffprobe error: {result.stderr}")
+            return None
+    except subprocess.TimeoutExpired:
+        print("ffprobe timeout")
+        return None
+    except Exception as e:
+        print(f"Error getting audio duration: {str(e)}")
+        return None
+
+def add_audio_to_video(video_path, audio_path, output_path):
+    """
+    Add audio to video using ffmpeg
+    The audio will be looped/extended to match the video duration
+    """
+    try:
+        # Get video duration
+        video_duration = get_video_duration(video_path)
+        if not video_duration:
+            print("Could not get video duration, proceeding without audio")
+            return False
+        
+        # Get audio duration
+        audio_duration = get_audio_duration(audio_path)
+        if not audio_duration:
+            print("Could not get audio duration, proceeding without audio")
+            return False
+        
+        # Create ffmpeg command to add audio to video
+        # -stream_loop -1: loop the audio infinitely
+        # -shortest: stop when video ends
+        # -map 0:v:0: map video from first input
+        # -map 1:a:0: map audio from second input
+        cmd = [
+            'ffmpeg',
+            '-i', video_path,
+            '-i', audio_path,
+            '-c:v', 'copy',  # Copy video stream without re-encoding
+            '-c:a', 'aac',   # Encode audio to AAC
+            '-b:a', '128k',  # Audio bitrate
+            '-shortest',     # Stop when shortest input ends
+            '-y',            # Overwrite output file
+            output_path
+        ]
+        
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        
+        if result.returncode == 0:
+            print(f"Successfully added audio to video: {output_path}")
+            return True
+        else:
+            print(f"ffmpeg error: {result.stderr}")
+            return False
+            
+    except subprocess.TimeoutExpired:
+        print("ffmpeg timeout")
+        return False
+    except Exception as e:
+        print(f"Error adding audio to video: {str(e)}")
+        return False

@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, GeneratedUGCMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos
+from .models import User, Subscription, Plan, GeneratedMedia, GeneratedUGCMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos, TikTokSound, UserAudio
 from django.core.files import File
 from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
@@ -49,12 +49,43 @@ import time
 from urllib3.exceptions import SSLError, ProtocolError
 from requests.exceptions import SSLError as RequestsSSLError
 import urllib3
+import subprocess
+import tempfile
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
 ACCESS_KEY_HETZNER = os.getenv('ACCESS_KEY_HETZNER')
 SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
 BUCKET_HETZNER = os.getenv('BUCKET_HETZNER')
+
+def get_audio_duration(file_path):
+    """
+    Extract audio duration using ffprobe
+    Returns duration in seconds as float
+    """
+    try:
+        # Use ffprobe to get duration
+        cmd = [
+            'ffprobe', 
+            '-v', 'quiet', 
+            '-show_entries', 'format=duration', 
+            '-of', 'csv=p=0', 
+            file_path
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        
+        if result.returncode == 0 and result.stdout.strip():
+            duration = float(result.stdout.strip())
+            return duration
+        else:
+            print(f"ffprobe error: {result.stderr}")
+            return None
+    except subprocess.TimeoutExpired:
+        print("ffprobe timeout")
+        return None
+    except Exception as e:
+        print(f"Error getting audio duration: {str(e)}")
+        return None
 
 def create_robust_minio_client():
     """
@@ -1546,6 +1577,501 @@ def delete_uploaded_video(request, uploaded_video_id):
     
     return JsonResponse({"message": "Uploaded video deleted successfully"}, status=200)
 
+
+@csrf_exempt
+@jwt_auth_required
+def upload_tiktok_sound(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    email = request.POST.get("email")
+    name = request.POST.get("name")
+    audio_file = request.FILES.get("audio_file")
+    image_file = request.FILES.get("image_file")
+
+    if not email or not name or not audio_file or not image_file:
+        return JsonResponse({"error": "Missing required fields: email, name, audio_file, or image_file"}, status=400)
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    # Validate audio file type
+    audio_mime_type, _ = mimetypes.guess_type(audio_file.name)
+    if not audio_mime_type or not audio_mime_type.startswith("audio/"):
+        return JsonResponse({"error": "Invalid audio file type. Only audio files are allowed."}, status=400)
+
+    # Validate image file type
+    image_mime_type, _ = mimetypes.guess_type(image_file.name)
+    if not image_mime_type or not image_mime_type.startswith("image/"):
+        return JsonResponse({"error": "Invalid image file type. Only image files are allowed."}, status=400)
+
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+
+    # Upload audio file
+    audio_timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{audio_file.name}"
+    audio_object_name = f"sounds/{user.id}/audio/{audio_timestamped_name}"
+
+    with NamedTemporaryFile(delete=False) as audio_temp_file:
+        for chunk in audio_file.chunks():
+            audio_temp_file.write(chunk)
+        audio_temp_file_path = audio_temp_file.name
+
+    try:
+        if not client.bucket_exists(BUCKET_HETZNER):
+            return JsonResponse({"error": f"Bucket '{BUCKET_HETZNER}' does not exist."}, status=500)
+    except S3Error as e:
+        os.remove(audio_temp_file_path)
+        return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
+
+    try:
+        upload_to_minio_with_retry(client, BUCKET_HETZNER, audio_object_name, audio_temp_file_path, content_type=audio_mime_type)
+    except Exception as e:
+        os.remove(audio_temp_file_path)
+        return JsonResponse({"error": f"Error uploading audio file: {str(e)}"}, status=500)
+
+    os.remove(audio_temp_file_path)
+
+    # Upload image file
+    image_timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{image_file.name}"
+    image_object_name = f"sounds/{user.id}/images/{image_timestamped_name}"
+
+    with NamedTemporaryFile(delete=False) as image_temp_file:
+        for chunk in image_file.chunks():
+            image_temp_file.write(chunk)
+        image_temp_file_path = image_temp_file.name
+
+    try:
+        upload_to_minio_with_retry(client, BUCKET_HETZNER, image_object_name, image_temp_file_path, content_type=image_mime_type)
+    except Exception as e:
+        # Clean up audio file if image upload fails
+        try:
+            client.remove_object(BUCKET_HETZNER, audio_object_name)
+        except:
+            pass
+        os.remove(image_temp_file_path)
+        return JsonResponse({"error": f"Error uploading image file: {str(e)}"}, status=500)
+
+    os.remove(image_temp_file_path)
+
+    # Create sound record in database
+    try:
+        sound = TikTokSound.objects.create(
+            user=user,
+            name=name,
+            audio_file=audio_object_name,
+            image=image_object_name
+        )
+    except Exception as e:
+        # Clean up uploaded files if database creation fails
+        try:
+            client.remove_object(BUCKET_HETZNER, audio_object_name)
+            client.remove_object(BUCKET_HETZNER, image_object_name)
+        except:
+            pass
+        return JsonResponse({"error": f"Error creating sound record: {str(e)}"}, status=500)
+
+    return JsonResponse({
+        "message": "Sound uploaded successfully",
+        "sound_id": sound.id,
+        "name": sound.name,
+        "audio_file": audio_object_name,
+        "image": image_object_name
+    }, status=201)
+
+@csrf_exempt
+@jwt_auth_required
+def get_tiktok_sounds(request):
+    """
+    Get all TikTok sounds for the authenticated user
+    Returns a list of sounds with their details
+    """
+    try:
+        # Get user from JWT token
+        user = request.user
+        
+        # Get all sounds for the user
+        sounds = TikTokSound.objects.filter(user=user).order_by('-created_at')
+        
+        # Create MinIO client for presigned URLs
+        client = create_robust_minio_client()
+        
+        # Prepare response data
+        sounds_data = []
+        for sound in sounds:
+            # Generate presigned URLs for audio and image files
+            audio_url = client.presigned_get_object(BUCKET_HETZNER, sound.audio_file)
+            image_url = client.presigned_get_object(BUCKET_HETZNER, sound.image)
+            
+            sounds_data.append({
+                "id": sound.id,
+                "name": sound.name,
+                "audio_file": sound.audio_file,
+                "audio_url": audio_url,
+                "image": sound.image,
+                "image_url": image_url,
+                "created_at": sound.created_at.isoformat(),
+                "updated_at": sound.updated_at.isoformat()
+            })
+        
+        return JsonResponse({
+            "message": "TikTok sounds retrieved successfully",
+            "sounds": sounds_data,
+            "count": len(sounds_data)
+        }, status=200)
+        
+    except Exception as e:
+        return JsonResponse({
+            "error": f"Error retrieving TikTok sounds: {str(e)}"
+        }, status=500)
+
+@csrf_exempt
+def get_tiktok_sound_image(request, sound_id, filename):
+    """
+    Serve TikTok sound images without authentication for frontend compatibility
+    """
+    try:
+        # Find the sound by matching the filename instead of relying on sound_id
+        # This handles cases where the frontend uses wrong sound_id
+        sounds = TikTokSound.objects.all()
+        sound = None
+        
+        for s in sounds:
+            stored_filename = s.image.split('/')[-1]
+            if stored_filename == filename:
+                sound = s
+                break
+        
+        if not sound:
+            return JsonResponse({"error": "Image not found"}, status=404)
+        
+        # Debug logging
+        print(f"Requested filename: {filename}")
+        print(f"Found Sound ID: {sound.id}, Name: {sound.name}")
+        
+        # Create MinIO client
+        client = create_robust_minio_client()
+        
+        # Generate presigned URL for the image
+        presigned_url = client.presigned_get_object(BUCKET_HETZNER, sound.image)
+        
+        # Redirect to the presigned URL
+        from django.http import HttpResponseRedirect
+        return HttpResponseRedirect(presigned_url)
+        
+    except Exception as e:
+        return JsonResponse({"error": f"Error serving image: {str(e)}"}, status=500)
+
+@csrf_exempt
+def get_tiktok_sound_audio(request, sound_id, filename):
+    """
+    Serve TikTok sound audio files without authentication for frontend compatibility
+    """
+    try:
+        # Find the sound by matching the filename instead of relying on sound_id
+        # This handles cases where the frontend uses wrong sound_id
+        sounds = TikTokSound.objects.all()
+        sound = None
+        
+        for s in sounds:
+            stored_filename = s.audio_file.split('/')[-1]
+            if stored_filename == filename:
+                sound = s
+                break
+        
+        if not sound:
+            return JsonResponse({"error": "Audio not found"}, status=404)
+        
+        # Debug logging
+        print(f"Requested audio filename: {filename}")
+        print(f"Found Sound ID: {sound.id}, Name: {sound.name}")
+        
+        # Create MinIO client
+        client = create_robust_minio_client()
+        
+        # Generate presigned URL for the audio file
+        presigned_url = client.presigned_get_object(BUCKET_HETZNER, sound.audio_file)
+        
+        # Redirect to the presigned URL
+        from django.http import HttpResponseRedirect
+        return HttpResponseRedirect(presigned_url)
+        
+    except Exception as e:
+        return JsonResponse({"error": f"Error serving audio: {str(e)}"}, status=500)
+
+@csrf_exempt
+@jwt_auth_required
+def upload_user_audio(request):
+    """
+    Upload user audio files with proper storage path and user separation
+    """
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    email = request.POST.get("email")
+    name = request.POST.get("name")
+    audio_file = request.FILES.get("audio_file")
+
+    if not email or not name or not audio_file:
+        return JsonResponse({"error": "Missing required fields: email, name, or audio_file"}, status=400)
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "User not found"}, status=404)
+
+    # Validate audio file type
+    audio_mime_type, _ = mimetypes.guess_type(audio_file.name)
+    if not audio_mime_type or not audio_mime_type.startswith("audio/"):
+        return JsonResponse({"error": "Invalid audio file type. Only audio files are allowed."}, status=400)
+
+    # Get file size
+    file_size = audio_file.size
+
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+
+    # Create timestamped filename to avoid conflicts
+    audio_timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{audio_file.name}"
+    
+    # Store the complete path in the database (this is the key difference from TikTokSounds)
+    audio_object_name = f"user_audio/{user.id}/{audio_timestamped_name}"
+
+    with NamedTemporaryFile(delete=False) as audio_temp_file:
+        for chunk in audio_file.chunks():
+            audio_temp_file.write(chunk)
+        audio_temp_file_path = audio_temp_file.name
+
+    # Extract audio duration
+    duration = get_audio_duration(audio_temp_file_path)
+
+    try:
+        if not client.bucket_exists(BUCKET_HETZNER):
+            return JsonResponse({"error": f"Bucket '{BUCKET_HETZNER}' does not exist."}, status=500)
+    except S3Error as e:
+        os.remove(audio_temp_file_path)
+        return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
+
+    try:
+        upload_to_minio_with_retry(client, BUCKET_HETZNER, audio_object_name, audio_temp_file_path, content_type=audio_mime_type)
+    except Exception as e:
+        os.remove(audio_temp_file_path)
+        return JsonResponse({"error": f"Error uploading audio file: {str(e)}"}, status=500)
+
+    os.remove(audio_temp_file_path)
+
+    # Create user audio record in database with the complete storage path
+    try:
+        user_audio = UserAudio.objects.create(
+            user=user,
+            name=name,
+            audio_file=audio_object_name,  # Store the complete path
+            file_size=file_size,
+            duration=duration  # Add duration to the database record
+        )
+    except Exception as e:
+        # Clean up uploaded file if database creation fails
+        try:
+            client.remove_object(BUCKET_HETZNER, audio_object_name)
+        except:
+            pass
+        return JsonResponse({"error": f"Error creating user audio record: {str(e)}"}, status=500)
+
+    return JsonResponse({
+        "message": "User audio uploaded successfully",
+        "audio_id": user_audio.id,
+        "name": user_audio.name,
+        "audio_file": audio_object_name,  # Return the complete path
+        "file_size": file_size,
+        "duration": duration,  # Include duration in response
+        "created_at": user_audio.created_at.isoformat()
+    }, status=201)
+
+@csrf_exempt
+@jwt_auth_required
+def get_user_audio_files(request):
+    """
+    Get all user audio files for the authenticated user
+    Returns a list of audio files with their details
+    """
+    try:
+        # Get user from JWT token
+        user = request.user
+        
+        # Get all audio files for the user
+        audio_files = UserAudio.objects.filter(user=user).order_by('-created_at')
+        
+        # Create MinIO client for presigned URLs
+        client = create_robust_minio_client()
+        
+        # Prepare response data
+        audio_data = []
+        for audio in audio_files:
+            # Generate presigned URL for audio file
+            audio_url = client.presigned_get_object(BUCKET_HETZNER, audio.audio_file)
+            
+            audio_data.append({
+                "id": audio.id,
+                "name": audio.name,
+                "audio_file": audio.audio_file,
+                "audio_url": audio_url,
+                "file_size": audio.file_size,
+                "duration": audio.duration,
+                "created_at": audio.created_at.isoformat(),
+                "updated_at": audio.updated_at.isoformat()
+            })
+        
+        return JsonResponse({
+            "message": "User audio files retrieved successfully",
+            "audio_files": audio_data,
+            "count": len(audio_data)
+        }, status=200)
+        
+    except Exception as e:
+        return JsonResponse({
+            "error": f"Error retrieving user audio files: {str(e)}"
+        }, status=500)
+
+@csrf_exempt
+@jwt_auth_required
+def update_user_audio(request, audio_id):
+    """
+    Update user audio file name
+    """
+    if request.method != 'PUT':
+        return JsonResponse({"error": "Only PUT method allowed"}, status=405)
+
+    try:
+        # Get user from JWT token
+        user = request.user
+        
+        # Get the audio file and verify ownership
+        try:
+            audio = UserAudio.objects.get(id=audio_id, user=user)
+        except UserAudio.DoesNotExist:
+            return JsonResponse({"error": "Audio file not found"}, status=404)
+        
+        # Parse request data
+        try:
+            data = json.loads(request.body)
+        except json.JSONDecodeError:
+            return JsonResponse({"error": "Invalid JSON format"}, status=400)
+        
+        # Get the new name
+        new_name = data.get("name")
+        if not new_name:
+            return JsonResponse({"error": "Name is required"}, status=400)
+        
+        # Update the audio file name
+        audio.name = new_name
+        audio.save()
+        
+        return JsonResponse({
+            "message": "Audio file updated successfully",
+            "audio_id": audio.id,
+            "name": audio.name,
+            "audio_file": audio.audio_file,
+            "file_size": audio.file_size,
+            "duration": audio.duration,
+            "created_at": audio.created_at.isoformat(),
+            "updated_at": audio.updated_at.isoformat()
+        }, status=200)
+        
+    except Exception as e:
+        return JsonResponse({
+            "error": f"Error updating audio file: {str(e)}"
+        }, status=500)
+
+@csrf_exempt
+@jwt_auth_required
+def delete_user_audio(request, audio_id):
+    """
+    Delete user audio file
+    """
+    if request.method != 'DELETE':
+        return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
+
+    try:
+        # Get user from JWT token
+        user = request.user
+        
+        # Get the audio file and verify ownership
+        try:
+            audio = UserAudio.objects.get(id=audio_id, user=user)
+        except UserAudio.DoesNotExist:
+            return JsonResponse({"error": "Audio file not found"}, status=404)
+        
+        # Store the file path before deletion for cleanup
+        audio_file_path = audio.audio_file
+        
+        # Delete from database
+        audio.delete()
+        
+        # Clean up the file from MinIO storage
+        try:
+            client = create_robust_minio_client()
+            client.remove_object(BUCKET_HETZNER, audio_file_path)
+        except Exception as e:
+            # Log the error but don't fail the request since the database record is already deleted
+            print(f"Warning: Failed to delete file from MinIO: {str(e)}")
+        
+        return JsonResponse({
+            "message": "Audio file deleted successfully",
+            "deleted_audio_id": audio_id
+        }, status=200)
+        
+    except Exception as e:
+        return JsonResponse({
+            "error": f"Error deleting audio file: {str(e)}"
+        }, status=500)
+
+@csrf_exempt
+def get_user_audio_file(request, user_id, filename):
+    """
+    Serve user audio files without authentication for frontend compatibility
+    """
+    try:
+        # Find the audio file by matching the filename instead of relying on user_id
+        # This handles cases where the frontend uses wrong user_id
+        audio_files = UserAudio.objects.all()
+        audio = None
+        
+        for a in audio_files:
+            stored_filename = a.audio_file.split('/')[-1]
+            if stored_filename == filename:
+                audio = a
+                break
+        
+        if not audio:
+            return JsonResponse({"error": "Audio file not found"}, status=404)
+        
+        # Debug logging
+        print(f"Requested audio filename: {filename}")
+        print(f"Found Audio ID: {audio.id}, Name: {audio.name}")
+        
+        # Create MinIO client
+        client = create_robust_minio_client()
+        
+        # Generate presigned URL for the audio file
+        presigned_url = client.presigned_get_object(BUCKET_HETZNER, audio.audio_file)
+        
+        # Redirect to the presigned URL
+        from django.http import HttpResponseRedirect
+        return HttpResponseRedirect(presigned_url)
+        
+    except Exception as e:
+        return JsonResponse({"error": f"Error serving audio file: {str(e)}"}, status=500)
+
 @csrf_exempt
 @jwt_auth_required
 def check_video_status(request, task_id):
@@ -1681,7 +2207,7 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
 
 
 @shared_task(bind=True)
-def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, found_demo, alignment):
+def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, found_demo, alignment, sound_id=None, user_audio_id=None, *args, **kwargs):
     try:
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
         user = User.objects.get(id=user_id)
@@ -1720,6 +2246,45 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
         else:
             encode_video(avatar_video_with_text, encoded_avatar)
             file_path = encoded_avatar
+
+        # Add audio to the final video if specified
+        audio_path = None
+        if sound_id:
+            try:
+                # Get TikTok sound
+                sound = TikTokSound.objects.get(id=sound_id)
+                # Download audio file from MinIO
+                audio_temp_path = os.path.join(user_dir, "temp_audio.mp3")
+                client = create_robust_minio_client()
+                client.fget_object(BUCKET_HETZNER, sound.audio_file, audio_temp_path)
+                audio_path = audio_temp_path
+                print(f"Using TikTok sound: {sound.name}")
+            except Exception as e:
+                print(f"Error getting TikTok sound: {str(e)}")
+        elif user_audio_id:
+            try:
+                # Get user audio
+                user_audio = UserAudio.objects.get(id=user_audio_id, user=user)
+                # Download audio file from MinIO
+                audio_temp_path = os.path.join(user_dir, "temp_audio.mp3")
+                client = create_robust_minio_client()
+                client.fget_object(BUCKET_HETZNER, user_audio.audio_file, audio_temp_path)
+                audio_path = audio_temp_path
+                print(f"Using user audio: {user_audio.name}")
+            except Exception as e:
+                print(f"Error getting user audio: {str(e)}")
+
+        # Add audio to video if audio path is available
+        if audio_path and os.path.exists(audio_path):
+            from .helpers.create_video import add_audio_to_video
+            video_with_audio = os.path.join(user_dir, "video_with_audio.mp4")
+            if add_audio_to_video(file_path, audio_path, video_with_audio):
+                file_path = video_with_audio
+                print("Successfully added audio to video")
+            else:
+                print("Failed to add audio to video, using original video")
+        else:
+            print("No audio specified or audio file not found, using video without audio")
 
         client = Minio(
             ENDPOINT_HETZNER,
@@ -1866,6 +2431,8 @@ def create_UGC_ad_video(request):
     demo_url = data.get("demo_url")
     alignment = data.get("alignment")
     temp_id = data.get("temp_id")  # Get temporary ID from frontend
+    sound_id = data.get("sound_id")  # TikTok sound ID
+    user_audio_id = data.get("user_audio_id")  # User audio ID
     found_demo = demo_url != ""
 
     if not email:
@@ -1935,7 +2502,14 @@ def create_UGC_ad_video(request):
     )
 
     try:
-        task = process_ugc_video_task.delay(media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment)
+        # Handle both old and new task signatures
+        task_args = [media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment]
+        if sound_id is not None:
+            task_args.append(sound_id)
+        if user_audio_id is not None:
+            task_args.append(user_audio_id)
+            
+        task = process_ugc_video_task.delay(*task_args)
         media.task_id = task.id
         media.save()
         
@@ -2553,6 +3127,27 @@ def update_campaign(request, campaign_id):
         else:
             campaign.uploaded_videos.clear()
 
+    # Handle sound arrays updates
+    if 'tiktokSoundIds' in data:
+        tiktok_sound_ids = data['tiktokSoundIds']
+        if tiktok_sound_ids:
+            tiktok_sounds = TikTokSound.objects.filter(id__in=tiktok_sound_ids, user=campaign.user)
+            if len(tiktok_sounds) != len(tiktok_sound_ids):
+                return JsonResponse({"error": "Some TikTok sounds not found"}, status=404)
+            campaign.tiktok_sounds.set(tiktok_sounds)
+        else:
+            campaign.tiktok_sounds.clear()
+
+    if 'userAudioIds' in data:
+        user_audio_ids = data['userAudioIds']
+        if user_audio_ids:
+            user_audios = UserAudio.objects.filter(id__in=user_audio_ids, user=campaign.user)
+            if len(user_audios) != len(user_audio_ids):
+                return JsonResponse({"error": "Some user audios not found"}, status=404)
+            campaign.user_audios.set(user_audios)
+        else:
+            campaign.user_audios.clear()
+
     if 'name' in data:
         campaign.name = data['name']
     
@@ -2603,12 +3198,16 @@ def update_campaign(request, campaign_id):
 
     campaign.save()
     # Exclude ManyToMany fields that can't be JSON serialized
-    campaign_data = model_to_dict(campaign, exclude=['ugc_videos', 'demo_videos', 'uploaded_videos'])
+    campaign_data = model_to_dict(campaign, exclude=['ugc_videos', 'demo_videos', 'uploaded_videos', 'tiktok_sounds', 'user_audios'])
     
     # Add video arrays information (serializable IDs only)
     campaign_data['ugc_video_ids'] = list(campaign.ugc_videos.values_list('id', flat=True))
     campaign_data['demo_video_ids'] = list(campaign.demo_videos.values_list('id', flat=True))
     campaign_data['uploaded_video_ids'] = list(campaign.uploaded_videos.values_list('id', flat=True))
+    
+    # Add sound arrays information (serializable IDs only)
+    campaign_data['tiktok_sound_ids'] = list(campaign.tiktok_sounds.values_list('id', flat=True))
+    campaign_data['user_audio_ids'] = list(campaign.user_audios.values_list('id', flat=True))
     
     # Change description to caption in response
     if 'description' in campaign_data:
@@ -2720,6 +3319,50 @@ def get_campaign_by_id(request, campaign_id):
         campaign_data['ugc_video_ids'] = list(campaign.ugc_videos.values_list('id', flat=True))
         campaign_data['demo_video_ids'] = list(campaign.demo_videos.values_list('id', flat=True))
         campaign_data['uploaded_video_ids'] = list(campaign.uploaded_videos.values_list('id', flat=True))
+        
+        # Add sound arrays information with full details
+        tiktok_sounds_list = []
+        user_audios_list = []
+        
+        # Get TikTok sounds with full details
+        for sound in campaign.tiktok_sounds.all():
+            try:
+                audio_url = client.presigned_get_object(BUCKET_HETZNER, sound.audio_file)
+                image_url = client.presigned_get_object(BUCKET_HETZNER, sound.image)
+                tiktok_sounds_list.append({
+                    'id': sound.id,
+                    'name': sound.name,
+                    'audio_file': sound.audio_file,
+                    'audio_url': audio_url,
+                    'image': sound.image,
+                    'image_url': image_url,
+                    'created_at': sound.created_at.isoformat(),
+                    'updated_at': sound.updated_at.isoformat()
+                })
+            except Exception as e:
+                print(f"Error getting TikTok sound {sound.id}: {str(e)}")
+                continue
+        
+        # Get user audios with full details
+        for audio in campaign.user_audios.all():
+            try:
+                audio_url = client.presigned_get_object(BUCKET_HETZNER, audio.audio_file)
+                user_audios_list.append({
+                    'id': audio.id,
+                    'name': audio.name,
+                    'audio_file': audio.audio_file,
+                    'audio_url': audio_url,
+                    'file_size': audio.file_size,
+                    'duration': audio.duration,
+                    'created_at': audio.created_at.isoformat(),
+                    'updated_at': audio.updated_at.isoformat()
+                })
+            except Exception as e:
+                print(f"Error getting user audio {audio.id}: {str(e)}")
+                continue
+        
+        campaign_data['tiktok_sounds'] = tiktok_sounds_list
+        campaign_data['user_audios'] = user_audios_list
         
         if campaign.status == "SUCCEEDED" or campaign.status == "RUNNING":
             client = Minio(
@@ -4130,3 +4773,174 @@ def get_campaign_demo_videos(request, campaign_id):
     }
     
     return JsonResponse(response_data, safe=False, status=200)
+
+@csrf_exempt
+@jwt_auth_required
+def get_campaign_sounds(request, campaign_id):
+    """Get all available TikTok sounds and user audios and selected sounds for a specific campaign"""
+    if request.method != "GET":
+        return JsonResponse({"error": "Only GET method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+    
+    user = campaign.user
+    
+    # Get all available TikTok sounds for the user
+    all_tiktok_sounds = TikTokSound.objects.filter(user=user).values(
+        'id', 'name', 'audio_file', 'image', 'created_at', 'updated_at'
+    )
+    
+    # Get all available user audios for the user
+    all_user_audios = UserAudio.objects.filter(user=user).values(
+        'id', 'name', 'audio_file', 'file_size', 'duration', 'created_at', 'updated_at'
+    )
+    
+    # Get selected sounds in this campaign
+    selected_tiktok_sound_ids = list(campaign.tiktok_sounds.values_list('id', flat=True))
+    selected_user_audio_ids = list(campaign.user_audios.values_list('id', flat=True))
+    
+    # Generate presigned URLs for all sounds
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+    
+    # Add presigned URLs to TikTok sounds
+    tiktok_sounds_with_urls = []
+    for sound in all_tiktok_sounds:
+        try:
+            audio_url = client.presigned_get_object(BUCKET_HETZNER, sound['audio_file'])
+            image_url = client.presigned_get_object(BUCKET_HETZNER, sound['image'])
+            tiktok_sounds_with_urls.append({
+                'id': sound['id'],
+                'name': sound['name'],
+                'audio_file': sound['audio_file'],
+                'audio_url': audio_url,
+                'image': sound['image'],
+                'image_url': image_url,
+                'created_at': sound['created_at'].isoformat(),
+                'updated_at': sound['updated_at'].isoformat(),
+                'selected': sound['id'] in selected_tiktok_sound_ids
+            })
+        except Exception as e:
+            print(f"Error generating URL for TikTok sound {sound['id']}: {e}")
+            tiktok_sounds_with_urls.append({
+                'id': sound['id'],
+                'name': sound['name'],
+                'audio_file': sound['audio_file'],
+                'audio_url': '',
+                'image': sound['image'],
+                'image_url': '',
+                'created_at': sound['created_at'].isoformat(),
+                'updated_at': sound['updated_at'].isoformat(),
+                'selected': sound['id'] in selected_tiktok_sound_ids
+            })
+    
+    # Add presigned URLs to user audios
+    user_audios_with_urls = []
+    for audio in all_user_audios:
+        try:
+            audio_url = client.presigned_get_object(BUCKET_HETZNER, audio['audio_file'])
+            user_audios_with_urls.append({
+                'id': audio['id'],
+                'name': audio['name'],
+                'audio_file': audio['audio_file'],
+                'audio_url': audio_url,
+                'file_size': audio['file_size'],
+                'duration': audio['duration'],
+                'created_at': audio['created_at'].isoformat(),
+                'updated_at': audio['updated_at'].isoformat(),
+                'selected': audio['id'] in selected_user_audio_ids
+            })
+        except Exception as e:
+            print(f"Error generating URL for user audio {audio['id']}: {e}")
+            user_audios_with_urls.append({
+                'id': audio['id'],
+                'name': audio['name'],
+                'audio_file': audio['audio_file'],
+                'audio_url': '',
+                'file_size': audio['file_size'],
+                'duration': audio['duration'],
+                'created_at': audio['created_at'].isoformat(),
+                'updated_at': audio['updated_at'].isoformat(),
+                'selected': audio['id'] in selected_user_audio_ids
+            })
+    
+    response_data = {
+        'campaign_id': campaign.id,
+        'campaign_name': campaign.name,
+        'tiktok_sounds': {
+            'total_count': len(tiktok_sounds_with_urls),
+            'selected_count': len(selected_tiktok_sound_ids),
+            'sounds': tiktok_sounds_with_urls
+        },
+        'user_audios': {
+            'total_count': len(user_audios_with_urls),
+            'selected_count': len(selected_user_audio_ids),
+            'audios': user_audios_with_urls
+        },
+        'selected_sound_ids': {
+            'tiktok_sound_ids': selected_tiktok_sound_ids,
+            'user_audio_ids': selected_user_audio_ids
+        }
+    }
+    
+    return JsonResponse(response_data, safe=False, status=200)
+
+@csrf_exempt
+@jwt_auth_required
+def update_campaign_sounds(request, campaign_id):
+    """Update the selected TikTok sounds and user audios for a specific campaign"""
+    if request.method != "POST":
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        campaign = Campaigns.objects.get(id=campaign_id)
+    except Campaigns.DoesNotExist:
+        return JsonResponse({"error": "Campaign not found"}, status=404)
+    
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON format"}, status=400)
+    
+    # Get the sound IDs from the request
+    tiktok_sound_ids = data.get('tiktok_sound_ids', [])
+    user_audio_ids = data.get('user_audio_ids', [])
+    
+    # Validate that the sounds belong to the campaign's user
+    user = campaign.user
+    
+    # Clear existing selections
+    campaign.tiktok_sounds.clear()
+    campaign.user_audios.clear()
+    
+    # Add selected TikTok sounds
+    if tiktok_sound_ids:
+        valid_tiktok_sounds = TikTokSound.objects.filter(
+            id__in=tiktok_sound_ids,
+            user=user
+        )
+        campaign.tiktok_sounds.add(*valid_tiktok_sounds)
+    
+    # Add selected user audios
+    if user_audio_ids:
+        valid_user_audios = UserAudio.objects.filter(
+            id__in=user_audio_ids,
+            user=user
+        )
+        campaign.user_audios.add(*valid_user_audios)
+    
+    campaign.save()
+    
+    return JsonResponse({
+        "message": "Campaign sounds updated successfully",
+        "campaign_id": campaign.id,
+        "updated_tiktok_sound_ids": list(campaign.tiktok_sounds.values_list('id', flat=True)),
+        "updated_user_audio_ids": list(campaign.user_audios.values_list('id', flat=True))
+    }, status=200)

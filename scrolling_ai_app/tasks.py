@@ -231,7 +231,11 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
         demo_videos_list = list(campaign.demo_videos.all())
         uploaded_videos_list = list(campaign.uploaded_videos.all())
         
-        print(f"Processing campaign {campaign_id}: UGC videos: {len(ugc_videos_list)}, Demo videos: {len(demo_videos_list)}, Uploaded videos: {len(uploaded_videos_list)}")
+        # Get sound arrays from campaign
+        tiktok_sounds_list = list(campaign.tiktok_sounds.all())
+        user_audios_list = list(campaign.user_audios.all())
+        
+        print(f"Processing campaign {campaign_id}: UGC videos: {len(ugc_videos_list)}, Demo videos: {len(demo_videos_list)}, Uploaded videos: {len(uploaded_videos_list)}, TikTok sounds: {len(tiktok_sounds_list)}, User audios: {len(user_audios_list)}")
         
         # Process UGC video - prioritize arrays over individual video
         if ugc_videos_list:
@@ -441,6 +445,52 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 remove_folders_and_files(user_dir)
             return
         
+        # Process audio - select random sound if available
+        selected_audio_path = None
+        print(f"Processing campaign {campaign_id} sounds: TikTok sounds: {len(tiktok_sounds_list)}, User audios: {len(user_audios_list)}")
+        
+        if tiktok_sounds_list or user_audios_list:
+            try:
+                # Randomly select between TikTok sounds and user audios
+                all_sounds = []
+                if tiktok_sounds_list:
+                    all_sounds.extend([('tiktok', sound) for sound in tiktok_sounds_list])
+                    print(f"Added {len(tiktok_sounds_list)} TikTok sounds to selection pool")
+                if user_audios_list:
+                    all_sounds.extend([('user', audio) for audio in user_audios_list])
+                    print(f"Added {len(user_audios_list)} user audios to selection pool")
+                
+                if all_sounds:
+                    sound_type, selected_sound = random.choice(all_sounds)
+                    audio_temp_path = os.path.join(user_dir, "temp_audio.mp3")
+                    
+                    print(f"Selected {sound_type} sound: {selected_sound.name if hasattr(selected_sound, 'name') else 'Unnamed'}")
+                    print(f"Audio file path: {selected_sound.audio_file}")
+                    
+                    # Download audio file from MinIO
+                    print(f"Downloading audio file from MinIO...")
+                    client.fget_object(BUCKET_HETZNER, selected_sound.audio_file, audio_temp_path)
+                    
+                    # Validate downloaded audio file
+                    if os.path.exists(audio_temp_path) and os.path.getsize(audio_temp_path) > 0:
+                        selected_audio_path = audio_temp_path
+                        sound_name = selected_sound.name if hasattr(selected_sound, 'name') else f"{sound_type} sound"
+                        file_size = os.path.getsize(audio_temp_path)
+                        print(f"✅ Successfully downloaded audio: {sound_name} ({sound_type}) - {file_size} bytes")
+                    else:
+                        print(f"❌ Failed to download audio file: {selected_sound.audio_file}")
+                        if os.path.exists(audio_temp_path):
+                            print(f"File exists but size is {os.path.getsize(audio_temp_path)} bytes")
+                        else:
+                            print("File does not exist after download")
+                else:
+                    print("No sounds available for selection")
+            except Exception as e:
+                print(f"❌ Error processing audio: {str(e)}")
+                # Continue without audio if there's an error
+        else:
+            print(f"No sounds assigned to campaign {campaign_id}")
+        
         # Create final video
         try:
             if len(encoded_files) == 1:
@@ -468,6 +518,32 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 raise Exception("Final video creation failed - output file is empty or missing")
             
             print(f"Final video created successfully: {final_video} ({os.path.getsize(final_video)} bytes)")
+            
+            # Add audio to the final video if audio was selected
+            if selected_audio_path and os.path.exists(selected_audio_path):
+                try:
+                    print(f"🎵 Adding audio to final video...")
+                    print(f"Audio file: {selected_audio_path}")
+                    print(f"Video file: {final_video}")
+                    
+                    from .helpers.create_video import add_audio_to_video
+                    video_with_audio = os.path.join(user_dir, "video_with_audio.mp4")
+                    
+                    print(f"Output file: {video_with_audio}")
+                    if add_audio_to_video(final_video, selected_audio_path, video_with_audio):
+                        final_video = video_with_audio
+                        final_size = os.path.getsize(final_video)
+                        print(f"✅ Successfully added audio to video - Final size: {final_size} bytes")
+                    else:
+                        print("❌ Failed to add audio to video, using original video")
+                except Exception as e:
+                    print(f"❌ Error adding audio to video: {str(e)}")
+                    # Continue with original video if audio addition fails
+            else:
+                if selected_audio_path:
+                    print(f"⚠️ Audio file not found at path: {selected_audio_path}")
+                else:
+                    print("ℹ️ No audio selected for this video")
         except Exception as e:
             error_msg = f"Error creating final video: {str(e)}"
             print(error_msg)
@@ -535,7 +611,12 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
         if user_dir and os.path.exists(user_dir):
             remove_folders_and_files(user_dir)
         
-        print(f"Campaign {campaign_id} processing completed successfully")
+        # Final summary
+        final_video_size = os.path.getsize(final_video) if os.path.exists(final_video) else 0
+        audio_status = "with audio" if selected_audio_path and os.path.exists(selected_audio_path) else "without audio"
+        print(f"🎬 Campaign {campaign_id} processing completed successfully")
+        print(f"📊 Final video: {final_video_size} bytes ({audio_status})")
+        print(f"📁 Uploaded to: {object_name}")
         
     except Exception as e:
         error_msg = f"Campaign {campaign_id} processing failed: {str(e)}"
