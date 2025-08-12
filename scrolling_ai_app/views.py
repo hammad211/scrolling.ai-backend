@@ -3263,7 +3263,7 @@ def update_campaign(request, campaign_id):
     if 'tiktokSoundIds' in data:
         tiktok_sound_ids = data['tiktokSoundIds']
         if tiktok_sound_ids:
-            tiktok_sounds = TikTokSound.objects.filter(id__in=tiktok_sound_ids, user=campaign.user)
+            tiktok_sounds = TikTokSound.objects.filter(id__in=tiktok_sound_ids)
             if len(tiktok_sounds) != len(tiktok_sound_ids):
                 return JsonResponse({"error": "Some TikTok sounds not found"}, status=404)
             campaign.tiktok_sounds.set(tiktok_sounds)
@@ -4985,8 +4985,8 @@ def get_campaign_sounds(request, campaign_id):
     
     user = campaign.user
     
-    # Get all available TikTok sounds for the user
-    all_tiktok_sounds = TikTokSound.objects.filter(user=user).values(
+    # Get all available TikTok sounds (available to all users)
+    all_tiktok_sounds = TikTokSound.objects.all().values(
         'id', 'name', 'audio_file', 'image', 'created_at', 'updated_at'
     )
     
@@ -5117,11 +5117,10 @@ def update_campaign_sounds(request, campaign_id):
     campaign.tiktok_sounds.clear()
     campaign.user_audios.clear()
     
-    # Add selected TikTok sounds
+    # Add selected TikTok sounds (available to all users)
     if tiktok_sound_ids:
         valid_tiktok_sounds = TikTokSound.objects.filter(
-            id__in=tiktok_sound_ids,
-            user=user
+            id__in=tiktok_sound_ids
         )
         campaign.tiktok_sounds.add(*valid_tiktok_sounds)
     
