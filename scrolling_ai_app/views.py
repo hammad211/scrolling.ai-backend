@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, GeneratedUGCMedia, Avatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos, TikTokSound, UserAudio
+from .models import User, Subscription, Plan, GeneratedMedia, GeneratedUGCMedia, Avatars, DefaultAvatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos, TikTokSound, UserAudio
 from django.core.files import File
 from django.core.files.base import ContentFile
 from .serializers import UserCreateSerializer
@@ -1180,6 +1180,122 @@ def get_all_avatars(request):
                 continue
 
         return JsonResponse({"avatars": avatar_list}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@csrf_exempt
+@jwt_auth_required
+def get_all_default_avatars(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        default_avatars = DefaultAvatars.objects.all().order_by('-created_at')
+        avatar_list = []
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+        for avatar in default_avatars:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
+                avatar_list.append({
+                    "id": avatar.id,
+                    "url": presigned_url,
+                    "created_at": avatar.created_at.isoformat()
+                })
+            except Exception as e:
+                continue
+
+        return JsonResponse({"default_avatars": avatar_list}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@csrf_exempt
+@jwt_auth_required
+def get_all_videos_combined(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+
+        if not email:
+            return JsonResponse({"error": "Email is required"}, status=400)
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+
+        # Initialize MinIO client
+        minio_client = Minio(
+            ENDPOINT_HETZNER,
+            access_key=ACCESS_KEY_HETZNER,
+            secret_key=SECRET_KEY_HETZNER,
+            secure=True
+        )
+
+        combined_videos = []
+
+        # 1. Get uploaded videos
+        uploaded_videos = UploadedVideos.objects.filter(user=user).order_by('-created_at')
+        for video in uploaded_videos:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, video.file)
+                combined_videos.append({
+                    "id": video.id,
+                    "url": presigned_url,
+                    "type": "uploaded_video",
+                    "created_at": video.created_at.isoformat()
+                })
+            except Exception as e:
+                continue
+
+        # 2. Get UGC videos (same as get_all_videos API)
+        ugc_videos = GeneratedMedia.objects.filter(user=user, file_type='video').order_by('-created_at')
+        for video in ugc_videos:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, video.file)
+                combined_videos.append({
+                    "id": video.id,
+                    "url": presigned_url,
+                    "type": "ugc_video",
+                    "created_at": video.created_at.isoformat()
+                })
+            except Exception as e:
+                continue
+
+        # 3. Get default avatar videos
+        default_avatars = DefaultAvatars.objects.all().order_by('-created_at')
+        for avatar in default_avatars:
+            try:
+                presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
+                combined_videos.append({
+                    "id": avatar.id,
+                    "url": presigned_url,
+                    "type": "default_avatar",
+                    "created_at": avatar.created_at.isoformat()
+                })
+            except Exception as e:
+                continue
+
+        return JsonResponse({
+            "videos": combined_videos,
+            "summary": {
+                "uploaded_videos_count": len([v for v in combined_videos if v["type"] == "uploaded_video"]),
+                "ugc_videos_count": len([v for v in combined_videos if v["type"] == "ugc_video"]),
+                "default_avatars_count": len([v for v in combined_videos if v["type"] == "default_avatar"]),
+                "total_videos_count": len(combined_videos)
+            }
+        }, status=200)
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
@@ -2886,6 +3002,7 @@ def create_campaign(request):
     ugc_video_ids = data.get('ugcVideoIds', [])
     demo_video_ids = data.get('demoVideoIds', [])
     uploaded_video_ids = data.get('uploadedVideoIds', [])
+    default_avatar_ids = data.get('defaultAvatarIds', [])
 
     if not email:
         return JsonResponse({"error": "Email not provided"}, status=400)
@@ -2934,6 +3051,12 @@ def create_campaign(request):
         uploaded_videos = UploadedVideos.objects.filter(id__in=uploaded_video_ids, user=user)
         if len(uploaded_videos) != len(uploaded_video_ids):
             return JsonResponse({"error": "Some uploaded videos not found"}, status=404)
+
+    default_avatars = []
+    if default_avatar_ids:
+        default_avatars = DefaultAvatars.objects.filter(id__in=default_avatar_ids)
+        if len(default_avatars) != len(default_avatar_ids):
+            return JsonResponse({"error": "Some default avatars not found"}, status=404)
 
     # Check for existing pending tasks and handle stuck tasks
     from django.utils import timezone
@@ -3022,6 +3145,8 @@ def create_campaign(request):
         campaign.demo_videos.set(demo_videos)
     if uploaded_videos:
         campaign.uploaded_videos.set(uploaded_videos)
+    if default_avatars:
+        campaign.default_avatars.set(default_avatars)
 
     # Prepare task parameters - only pass valid IDs
     task_video_id = video_id if video_id else None
@@ -3124,6 +3249,16 @@ def update_campaign(request, campaign_id):
         else:
             campaign.uploaded_videos.clear()
 
+    if 'defaultAvatarIds' in data:
+        default_avatar_ids = data['defaultAvatarIds']
+        if default_avatar_ids:
+            default_avatars = DefaultAvatars.objects.filter(id__in=default_avatar_ids)
+            if len(default_avatars) != len(default_avatar_ids):
+                return JsonResponse({"error": "Some default avatars not found"}, status=404)
+            campaign.default_avatars.set(default_avatars)
+        else:
+            campaign.default_avatars.clear()
+
     # Handle sound arrays updates
     if 'tiktokSoundIds' in data:
         tiktok_sound_ids = data['tiktokSoundIds']
@@ -3195,12 +3330,13 @@ def update_campaign(request, campaign_id):
 
     campaign.save()
     # Exclude ManyToMany fields that can't be JSON serialized
-    campaign_data = model_to_dict(campaign, exclude=['ugc_videos', 'demo_videos', 'uploaded_videos', 'tiktok_sounds', 'user_audios'])
+    campaign_data = model_to_dict(campaign, exclude=['ugc_videos', 'demo_videos', 'uploaded_videos', 'default_avatars', 'tiktok_sounds', 'user_audios'])
     
     # Add video arrays information (serializable IDs only)
     campaign_data['ugc_video_ids'] = list(campaign.ugc_videos.values_list('id', flat=True))
     campaign_data['demo_video_ids'] = list(campaign.demo_videos.values_list('id', flat=True))
     campaign_data['uploaded_video_ids'] = list(campaign.uploaded_videos.values_list('id', flat=True))
+    campaign_data['default_avatar_ids'] = list(campaign.default_avatars.values_list('id', flat=True))
     
     # Add sound arrays information (serializable IDs only)
     campaign_data['tiktok_sound_ids'] = list(campaign.tiktok_sounds.values_list('id', flat=True))
@@ -3231,7 +3367,7 @@ def get_campaign_by_id(request, campaign_id):
         presigned_url = ""
         campaign = Campaigns.objects.get(id=campaign_id)
         # Exclude ManyToMany fields that can't be JSON serialized
-        campaign_data = model_to_dict(campaign, exclude=['ugc_videos', 'demo_videos', 'uploaded_videos'])
+        campaign_data = model_to_dict(campaign, exclude=['ugc_videos', 'demo_videos', 'uploaded_videos', 'default_avatars', 'tiktok_sounds', 'user_audios'])
         # Change description to caption in response
         if 'description' in campaign_data:
             campaign_data['caption'] = campaign_data.pop('description')
@@ -3316,6 +3452,7 @@ def get_campaign_by_id(request, campaign_id):
         campaign_data['ugc_video_ids'] = list(campaign.ugc_videos.values_list('id', flat=True))
         campaign_data['demo_video_ids'] = list(campaign.demo_videos.values_list('id', flat=True))
         campaign_data['uploaded_video_ids'] = list(campaign.uploaded_videos.values_list('id', flat=True))
+        campaign_data['default_avatar_ids'] = list(campaign.default_avatars.values_list('id', flat=True))
         
         # Add sound arrays information with full details
         tiktok_sounds_list = []
@@ -4128,7 +4265,7 @@ def get_campaign_details_with_account(request, campaign_id):
 
     try:
         campaign = Campaigns.objects.get(id=campaign_id)
-        campaign_data = model_to_dict(campaign)
+        campaign_data = model_to_dict(campaign, exclude=['ugc_videos', 'demo_videos', 'uploaded_videos', 'default_avatars', 'tiktok_sounds', 'user_audios'])
         # Change description to caption in response
         if 'description' in campaign_data:
             campaign_data['caption'] = campaign_data.pop('description')
@@ -4180,6 +4317,16 @@ def get_campaign_details_with_account(request, campaign_id):
             )
             presigned_url = client.presigned_get_object(BUCKET_HETZNER, campaign.file)
         campaign_data['url'] = presigned_url
+        
+        # Add video arrays information (serializable IDs only)
+        campaign_data['ugc_video_ids'] = list(campaign.ugc_videos.values_list('id', flat=True))
+        campaign_data['demo_video_ids'] = list(campaign.demo_videos.values_list('id', flat=True))
+        campaign_data['uploaded_video_ids'] = list(campaign.uploaded_videos.values_list('id', flat=True))
+        campaign_data['default_avatar_ids'] = list(campaign.default_avatars.values_list('id', flat=True))
+        
+        # Add sound arrays information (serializable IDs only)
+        campaign_data['tiktok_sound_ids'] = list(campaign.tiktok_sounds.values_list('id', flat=True))
+        campaign_data['user_audio_ids'] = list(campaign.user_audios.values_list('id', flat=True))
         
         return JsonResponse(campaign_data, safe=False, status=200)
         
@@ -4408,7 +4555,7 @@ def update_demo_campaign(request, campaign_id):
 @jwt_auth_required
 def update_uploaded_video_campaign(request, campaign_id):
     """
-    Update campaign with selected UGC and uploaded videos for array-based processing
+    Update campaign with selected UGC, uploaded videos, and default avatars for array-based processing
     """
     if request.method != "PATCH":
         return JsonResponse({"error": "Only PATCH method allowed"}, status=405)
@@ -4426,6 +4573,7 @@ def update_uploaded_video_campaign(request, campaign_id):
     # Get video arrays from request
     ugc_video_ids = data.get('ugcVideoIds', [])
     uploaded_video_ids = data.get('uploadedVideoIds', [])
+    default_avatar_ids = data.get('defaultAvatarIds', [])
     
     # Check for existing pending tasks and handle stuck tasks
     from django.utils import timezone
@@ -4487,19 +4635,34 @@ def update_uploaded_video_campaign(request, campaign_id):
         # Clear uploaded videos if empty array is provided
         campaign.uploaded_videos.clear()
 
+    # Update default avatar arrays
+    if default_avatar_ids:
+        try:
+            default_avatars = DefaultAvatars.objects.filter(id__in=default_avatar_ids)
+            if len(default_avatars) != len(default_avatar_ids):
+                return JsonResponse({"error": "Some default avatars not found"}, status=404)
+            campaign.default_avatars.set(default_avatars)
+        except Exception as e:
+            return JsonResponse({"error": f"Error updating default avatars: {str(e)}"}, status=400)
+    else:
+        # Clear default avatars if empty array is provided
+        campaign.default_avatars.clear()
+
     # Save campaign changes
     campaign.save()
     
     # Generate response with updated video arrays information
     updated_ugc_ids = list(campaign.ugc_videos.values_list('id', flat=True))
     updated_uploaded_ids = list(campaign.uploaded_videos.values_list('id', flat=True))
+    updated_default_avatar_ids = list(campaign.default_avatars.values_list('id', flat=True))
     
     return JsonResponse({
         "message": "Campaign video arrays updated successfully",
         "campaign_id": campaign.id,
         "updated_video_arrays": {
             "ugc_video_ids": updated_ugc_ids,
-            "uploaded_video_ids": updated_uploaded_ids
+            "uploaded_video_ids": updated_uploaded_ids,
+            "default_avatar_ids": updated_default_avatar_ids
         },
         "status": "updated"
     }, status=200)
@@ -4623,9 +4786,15 @@ def get_campaign_videos(request, campaign_id):
         'id', 'file', 'created_at'
     )
     
+    # Get all available default avatars (global, available to all users)
+    all_default_avatars = DefaultAvatars.objects.all().values(
+        'id', 'file', 'created_at'
+    )
+    
     # Get selected videos in this campaign
     selected_ugc_ids = list(campaign.ugc_videos.values_list('id', flat=True))
     selected_uploaded_ids = list(campaign.uploaded_videos.values_list('id', flat=True))
+    selected_default_avatar_ids = list(campaign.default_avatars.values_list('id', flat=True))
     
     # Generate presigned URLs for all videos
     client = Minio(
@@ -4681,6 +4850,28 @@ def get_campaign_videos(request, campaign_id):
                 'selected': video['id'] in selected_uploaded_ids
             })
     
+    # Add presigned URLs to default avatars
+    default_avatars_with_urls = []
+    for avatar in all_default_avatars:
+        try:
+            presigned_url = client.presigned_get_object(BUCKET_HETZNER, avatar['file'])
+            default_avatars_with_urls.append({
+                'id': avatar['id'],
+                'file': avatar['file'],
+                'url': presigned_url,
+                'created_at': avatar['created_at'].isoformat(),
+                'selected': avatar['id'] in selected_default_avatar_ids
+            })
+        except Exception as e:
+            print(f"Error generating URL for default avatar {avatar['id']}: {e}")
+            default_avatars_with_urls.append({
+                'id': avatar['id'],
+                'file': avatar['file'],
+                'url': '',
+                'created_at': avatar['created_at'].isoformat(),
+                'selected': avatar['id'] in selected_default_avatar_ids
+            })
+    
 
     
     response_data = {
@@ -4696,13 +4887,22 @@ def get_campaign_videos(request, campaign_id):
             'selected_count': len(selected_uploaded_ids),
             'videos': uploaded_videos_with_urls
         },
+        'default_avatars': {
+            'total_count': len(default_avatars_with_urls),
+            'selected_count': len(selected_default_avatar_ids),
+            'avatars': default_avatars_with_urls
+        },
         'selected_video_ids': {
             'ugc_video_ids': selected_ugc_ids,
-            'uploaded_video_ids': selected_uploaded_ids
+            'uploaded_video_ids': selected_uploaded_ids,
+            'default_avatar_ids': selected_default_avatar_ids
         }
     }
     
-    return JsonResponse(response_data, safe=False, status=200)
+    return JsonResponse(response_data, status=200)
+
+
+
 
 @csrf_exempt
 @jwt_auth_required
@@ -4941,3 +5141,57 @@ def update_campaign_sounds(request, campaign_id):
         "updated_tiktok_sound_ids": list(campaign.tiktok_sounds.values_list('id', flat=True)),
         "updated_user_audio_ids": list(campaign.user_audios.values_list('id', flat=True))
     }, status=200)
+
+@csrf_exempt
+@jwt_auth_required
+def upload_default_avatars(request):
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+
+    file = request.FILES.get("file")
+
+    if not file:
+        return JsonResponse({"error": "No file provided"}, status=400)
+
+    # Validate file type
+    mime_type, _ = mimetypes.guess_type(file.name)
+    if not mime_type or not (mime_type.startswith("image/") or mime_type.startswith("video/")):
+        return JsonResponse({"error": "Unsupported file type. Only image and video files are allowed."}, status=400)
+
+    client = Minio(
+        ENDPOINT_HETZNER,
+        access_key=ACCESS_KEY_HETZNER,
+        secret_key=SECRET_KEY_HETZNER,
+        secure=True
+    )
+
+    timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{file.name}"
+    object_name = f"default_avatars/{timestamped_name}"
+
+    with NamedTemporaryFile(delete=False) as temp_file:
+        for chunk in file.chunks():
+            temp_file.write(chunk)
+        temp_file_path = temp_file.name
+
+    try:
+        if not client.bucket_exists(BUCKET_HETZNER):
+            return JsonResponse({"error": f"Bucket '{BUCKET_HETZNER}' does not exist."}, status=500)
+    except S3Error as e:
+        return JsonResponse({"error": f"Error checking bucket: {str(e)}"}, status=500)
+
+    try:
+        upload_to_minio_with_retry(client, BUCKET_HETZNER, object_name, temp_file_path)
+    except Exception as e:
+        os.remove(temp_file_path)
+        return JsonResponse({"error": f"Error uploading file: {str(e)}"}, status=500)
+
+    os.remove(temp_file_path)
+
+    default_avatar = DefaultAvatars.objects.create(
+        file=object_name
+    )
+
+    return JsonResponse({
+        "message": "Default avatar uploaded successfully",
+        "avatar_id": default_avatar.id
+    }, status=201)

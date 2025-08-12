@@ -162,7 +162,7 @@ def post_video(campaign_id):
 
 @shared_task(bind=True)
 def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, uploaded_video_id=None):
-    """Process campaign video with random selection from video arrays"""
+    """Process campaign video with new selection logic: one video from uploaded/UGC/default + demo + sound"""
     user_dir = None
     campaign = None
     
@@ -170,7 +170,7 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
         import random
         from django.utils import timezone
         from minio import Minio
-        from .models import GeneratedMedia, DemoVideos, UploadedVideos
+        from .models import GeneratedMedia, DemoVideos, UploadedVideos, DefaultAvatars
         from .helpers.create_video import encode_video, create_concat_file, concatenate_videos, remove_folders_and_files, add_multiline_text_to_video, compress_video_if_large
         
         # Get campaign and user
@@ -230,151 +230,96 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
         ugc_videos_list = list(campaign.ugc_videos.all())
         demo_videos_list = list(campaign.demo_videos.all())
         uploaded_videos_list = list(campaign.uploaded_videos.all())
+        default_avatars_list = list(campaign.default_avatars.all())
         
         # Get sound arrays from campaign
         tiktok_sounds_list = list(campaign.tiktok_sounds.all())
         user_audios_list = list(campaign.user_audios.all())
         
-        print(f"Processing campaign {campaign_id}: UGC videos: {len(ugc_videos_list)}, Demo videos: {len(demo_videos_list)}, Uploaded videos: {len(uploaded_videos_list)}, TikTok sounds: {len(tiktok_sounds_list)}, User audios: {len(user_audios_list)}")
+        print(f"Processing campaign {campaign_id}: UGC videos: {len(ugc_videos_list)}, Demo videos: {len(demo_videos_list)}, Uploaded videos: {len(uploaded_videos_list)}, Default avatars: {len(default_avatars_list)}, TikTok sounds: {len(tiktok_sounds_list)}, User audios: {len(user_audios_list)}")
         
-        # Process UGC video - prioritize arrays over individual video
-        if ugc_videos_list:
-            try:
-                selected_ugc = random.choice(ugc_videos_list)
-                media_video_path = os.path.join(user_dir, "ugc_media.mp4")
-                ugc_with_text_path = os.path.join(user_dir, "ugc_with_text.mp4")
-                encoded_media = os.path.join(user_dir, "encoded_ugc_media.mp4")
-                
-                # Validate file exists in MinIO before downloading
-                try:
-                    client.stat_object(BUCKET_HETZNER, selected_ugc.file)
-                except Exception as e:
-                    raise Exception(f"UGC video file not found in MinIO: {selected_ugc.file}")
-                
-                client.fget_object(BUCKET_HETZNER, selected_ugc.file, media_video_path)
-                
-                # Validate downloaded file
-                if not os.path.exists(media_video_path) or os.path.getsize(media_video_path) == 0:
-                    raise Exception(f"Failed to download UGC video: {selected_ugc.file}")
-                
-                # Add hook text overlay to UGC video if hook is available
-                if selected_hook and selected_alignment:
-                    add_multiline_text_to_video(media_video_path, ugc_with_text_path, selected_hook, selected_alignment)
-                    encode_video(ugc_with_text_path, encoded_media, "9:16")
-                    print(f"Added hook text '{selected_hook}' to UGC video with {selected_alignment} alignment")
-                else:
-                    encode_video(media_video_path, encoded_media, "9:16")
-                
-                # Validate encoded file
-                if not os.path.exists(encoded_media) or os.path.getsize(encoded_media) == 0:
-                    raise Exception("UGC video encoding failed - output file is empty or missing")
-                
-                encoded_files.append(encoded_media)
-                print(f"Processed random UGC video: {selected_ugc.id}")
-            except Exception as e:
-                error_msg = f"Error processing UGC video: {str(e)}"
-                print(error_msg)
-                processing_errors.append(error_msg)
-        elif media_id:
-            try:
-                media = GeneratedMedia.objects.get(id=media_id)
-                media_video_path = os.path.join(user_dir, "media.mp4")
-                ugc_with_text_path = os.path.join(user_dir, "ugc_with_text.mp4")
-                encoded_media = os.path.join(user_dir, "encoded_media.mp4")
-                
-                # Validate file exists in MinIO before downloading
-                try:
-                    client.stat_object(BUCKET_HETZNER, media.file)
-                except Exception as e:
-                    raise Exception(f"Generated media file not found in MinIO: {media.file}")
-                
-                client.fget_object(BUCKET_HETZNER, media.file, media_video_path)
-                
-                # Validate downloaded file
-                if not os.path.exists(media_video_path) or os.path.getsize(media_video_path) == 0:
-                    raise Exception(f"Failed to download generated media: {media.file}")
-                
-                # Add hook text overlay to UGC video if hook is available
-                if selected_hook and selected_alignment:
-                    add_multiline_text_to_video(media_video_path, ugc_with_text_path, selected_hook, selected_alignment)
-                    encode_video(ugc_with_text_path, encoded_media, "9:16")
-                    print(f"Added hook text '{selected_hook}' to UGC video with {selected_alignment} alignment")
-                else:
-                    encode_video(media_video_path, encoded_media, "9:16")
-                
-                # Validate encoded file
-                if not os.path.exists(encoded_media) or os.path.getsize(encoded_media) == 0:
-                    raise Exception("Generated media encoding failed - output file is empty or missing")
-                
-                encoded_files.append(encoded_media)
-            except Exception as e:
-                error_msg = f"Error processing generated media: {str(e)}"
-                print(error_msg)
-                processing_errors.append(error_msg)
+        # NEW LOGIC: Randomly select ONE video from uploaded, UGC, and default avatars combined
+        main_video_candidates = []
+        main_video_type = None
+        selected_main_video = None
         
-        # Process uploaded video - prioritize arrays over individual video
+        # Add uploaded videos to candidates
         if uploaded_videos_list:
-            try:
-                selected_uploaded = random.choice(uploaded_videos_list)
-                uploaded_video_path = os.path.join(user_dir, "uploaded_video.mp4")
-                encoded_uploaded = os.path.join(user_dir, "encoded_uploaded.mp4")
-                
-                # Validate file exists in MinIO before downloading
-                try:
-                    client.stat_object(BUCKET_HETZNER, selected_uploaded.file)
-                except Exception as e:
-                    raise Exception(f"Uploaded video file not found in MinIO: {selected_uploaded.file}")
-                
-                client.fget_object(BUCKET_HETZNER, selected_uploaded.file, uploaded_video_path)
-                
-                # Validate downloaded file
-                if not os.path.exists(uploaded_video_path) or os.path.getsize(uploaded_video_path) == 0:
-                    raise Exception(f"Failed to download uploaded video: {selected_uploaded.file}")
-                
-                encode_video(uploaded_video_path, encoded_uploaded, "9:16")
-                
-                # Validate encoded file
-                if not os.path.exists(encoded_uploaded) or os.path.getsize(encoded_uploaded) == 0:
-                    raise Exception("Uploaded video encoding failed - output file is empty or missing")
-                
-                encoded_files.append(encoded_uploaded)
-                print(f"Processed random uploaded video: {selected_uploaded.id}")
-            except Exception as e:
-                error_msg = f"Error processing uploaded video: {str(e)}"
-                print(error_msg)
-                processing_errors.append(error_msg)
-        elif uploaded_video_id:
-            # Backward compatibility for individual uploaded video
-            try:
-                uploaded_video = UploadedVideos.objects.get(id=uploaded_video_id)
-                uploaded_video_path = os.path.join(user_dir, "uploaded_video.mp4")
-                encoded_uploaded = os.path.join(user_dir, "encoded_uploaded.mp4")
-                
-                # Validate file exists in MinIO before downloading
-                try:
-                    client.stat_object(BUCKET_HETZNER, uploaded_video.file)
-                except Exception as e:
-                    raise Exception(f"Uploaded video file not found in MinIO: {uploaded_video.file}")
-                
-                client.fget_object(BUCKET_HETZNER, uploaded_video.file, uploaded_video_path)
-                
-                # Validate downloaded file
-                if not os.path.exists(uploaded_video_path) or os.path.getsize(uploaded_video_path) == 0:
-                    raise Exception(f"Failed to download uploaded video: {uploaded_video.file}")
-                
-                encode_video(uploaded_video_path, encoded_uploaded, "9:16")
-                
-                # Validate encoded file
-                if not os.path.exists(encoded_uploaded) or os.path.getsize(encoded_uploaded) == 0:
-                    raise Exception("Uploaded video encoding failed - output file is empty or missing")
-                
-                encoded_files.append(encoded_uploaded)
-            except Exception as e:
-                error_msg = f"Error processing uploaded video: {str(e)}"
-                print(error_msg)
-                processing_errors.append(error_msg)
+            main_video_candidates.extend([('uploaded', video) for video in uploaded_videos_list])
+            print(f"Added {len(uploaded_videos_list)} uploaded videos to selection pool")
         
-        # Process demo video - prioritize arrays over individual video
+        # Add UGC videos to candidates
+        if ugc_videos_list:
+            main_video_candidates.extend([('ugc', video) for video in ugc_videos_list])
+            print(f"Added {len(ugc_videos_list)} UGC videos to selection pool")
+        
+        # Add default avatars to candidates
+        if default_avatars_list:
+            main_video_candidates.extend([('default', video) for video in default_avatars_list])
+            print(f"Added {len(default_avatars_list)} default avatars to selection pool")
+        
+        # Fallback to individual video parameters for backward compatibility
+        if not main_video_candidates:
+            if uploaded_video_id:
+                try:
+                    uploaded_video = UploadedVideos.objects.get(id=uploaded_video_id)
+                    main_video_candidates.append(('uploaded', uploaded_video))
+                    print("Added individual uploaded video to selection pool")
+                except UploadedVideos.DoesNotExist:
+                    print(f"Uploaded video with ID {uploaded_video_id} not found")
+            
+            if media_id:
+                try:
+                    media = GeneratedMedia.objects.get(id=media_id)
+                    main_video_candidates.append(('ugc', media))
+                    print("Added individual UGC video to selection pool")
+                except GeneratedMedia.DoesNotExist:
+                    print(f"Generated media with ID {media_id} not found")
+        
+        # Select one main video randomly
+        if main_video_candidates:
+            main_video_type, selected_main_video = random.choice(main_video_candidates)
+            print(f"Selected {main_video_type} video: {selected_main_video.id}")
+            
+            try:
+                main_video_path = os.path.join(user_dir, f"main_{main_video_type}.mp4")
+                main_with_text_path = os.path.join(user_dir, f"main_{main_video_type}_with_text.mp4")
+                encoded_main = os.path.join(user_dir, f"encoded_main_{main_video_type}.mp4")
+                
+                # Validate file exists in MinIO before downloading
+                try:
+                    client.stat_object(BUCKET_HETZNER, selected_main_video.file)
+                except Exception as e:
+                    raise Exception(f"{main_video_type.capitalize()} video file not found in MinIO: {selected_main_video.file}")
+                
+                client.fget_object(BUCKET_HETZNER, selected_main_video.file, main_video_path)
+                
+                # Validate downloaded file
+                if not os.path.exists(main_video_path) or os.path.getsize(main_video_path) == 0:
+                    raise Exception(f"Failed to download {main_video_type} video: {selected_main_video.file}")
+                
+                # Add hook text overlay to main video if hook is available
+                if selected_hook and selected_alignment:
+                    add_multiline_text_to_video(main_video_path, main_with_text_path, selected_hook, selected_alignment)
+                    encode_video(main_with_text_path, encoded_main, "9:16")
+                    print(f"Added hook text '{selected_hook}' to {main_video_type} video with {selected_alignment} alignment")
+                else:
+                    encode_video(main_video_path, encoded_main, "9:16")
+                
+                # Validate encoded file
+                if not os.path.exists(encoded_main) or os.path.getsize(encoded_main) == 0:
+                    raise Exception(f"{main_video_type.capitalize()} video encoding failed - output file is empty or missing")
+                
+                encoded_files.append(encoded_main)
+                print(f"Processed selected {main_video_type} video: {selected_main_video.id}")
+            except Exception as e:
+                error_msg = f"Error processing {main_video_type} video: {str(e)}"
+                print(error_msg)
+                processing_errors.append(error_msg)
+        else:
+            print("No main video candidates available")
+        
+        # Process demo video - randomly select one demo video
         if demo_videos_list:
             try:
                 selected_demo = random.choice(demo_videos_list)
@@ -406,6 +351,7 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
                 print(error_msg)
                 processing_errors.append(error_msg)
         elif demo_id:
+            # Backward compatibility for individual demo video
             try:
                 demo = DemoVideos.objects.get(id=demo_id)
                 demo_video_path = os.path.join(user_dir, "demo.mp4")

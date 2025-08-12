@@ -147,6 +147,13 @@ class Avatars(models.Model):
     file = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 
+class DefaultAvatars(models.Model):
+    file = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Default Avatar - {self.created_at.strftime('%Y-%m-%d %H:%M:%S')}"
+
 class Products(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='products')
     name = models.CharField(max_length=100, unique=True)
@@ -182,6 +189,7 @@ class Campaigns(models.Model):
     ugc_videos = models.ManyToManyField(GeneratedMedia, blank=True, related_name='ugc_campaigns')
     demo_videos = models.ManyToManyField(DemoVideos, blank=True, related_name='demo_campaigns')
     uploaded_videos = models.ManyToManyField(UploadedVideos, blank=True, related_name='uploaded_campaigns')
+    default_avatars = models.ManyToManyField(DefaultAvatars, blank=True, related_name='default_avatar_campaigns')
     
     # Sound arrays for random selection
     tiktok_sounds = models.ManyToManyField('TikTokSound', blank=True, related_name='sound_campaigns')
