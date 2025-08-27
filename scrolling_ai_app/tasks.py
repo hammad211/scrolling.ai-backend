@@ -653,19 +653,35 @@ def post_video_task(queue=None):
             # Check if campaign was posted recently
             if hasattr(campaign, 'last_posted_at') and campaign.last_posted_at:
                 time_since_last_post = current_time_aware - campaign.last_posted_at
-                if time_since_last_post < cooldown_period:
-                    print(f"Campaign {campaign.id} was posted recently ({time_since_last_post.total_seconds():.0f}s ago). Skipping to prevent duplicates.")
+                
+                # Only apply cooldown if the campaign was posted very recently (within 2 minutes)
+                # This prevents immediate duplicate posts while allowing schedule changes
+                if time_since_last_post < timedelta(minutes=2):
+                    print(f"Campaign {campaign.id} was posted very recently ({time_since_last_post.total_seconds():.0f}s ago). Skipping to prevent duplicates.")
                     continue
                 
-                # Additional check: prevent posting at the same time on the same day
+                # Check if this is a scheduled post at a new time (not a duplicate)
+                # If the current time matches the scheduled time, allow posting even if posted recently
+                if current_time in campaign.next_video_interval:
+                    # This is a scheduled post - allow it even if posted recently (but not within 2 minutes)
+                    print(f"Campaign {campaign.id} scheduled to post at {current_time} - allowing scheduled post")
+                else:
+                    # This is not a scheduled time - apply stricter cooldown
+                    if time_since_last_post < cooldown_period:
+                        print(f"Campaign {campaign.id} was posted recently ({time_since_last_post.total_seconds():.0f}s ago) and not at scheduled time. Skipping to prevent duplicates.")
+                        continue
+                
+                # Additional check: prevent posting at the same time on the same day (but allow if it's a new scheduled time)
                 last_posted_date = campaign.last_posted_at.date()
                 current_date = current_time_aware.date()
                 last_posted_time = campaign.last_posted_at.strftime("%H:%M")
                 
+                # Only block if it's the same time AND same day AND within 1 hour AND not a scheduled time
                 if (last_posted_date == current_date and 
                     last_posted_time == current_time and 
-                    time_since_last_post < timedelta(hours=1)):  # Within 1 hour of same time
-                    print(f"Campaign {campaign.id} was already posted today at {current_time}. Skipping to prevent duplicates.")
+                    time_since_last_post < timedelta(hours=1) and
+                    current_time not in campaign.next_video_interval):  # Allow if it's a scheduled time
+                    print(f"Campaign {campaign.id} was already posted today at {current_time} (not scheduled). Skipping to prevent duplicates.")
                     continue
             
             # Check if campaign is currently being processed (status indicates active processing)
@@ -674,14 +690,14 @@ def post_video_task(queue=None):
                 print(f"Campaign {campaign.id} is currently being processed (status: {campaign.status}). Skipping to prevent duplicates.")
                 continue
             
-            # For RUNNING status, we need to be more careful - only skip if it was recently posted
+            # For RUNNING status, we need to be more careful - only skip if it was posted very recently
             # This allows scheduled posts to proceed even if status is RUNNING
             if campaign.status == "RUNNING":
-                # Check if the campaign was posted very recently (within last 2 minutes)
+                # Check if the campaign was posted very recently (within last 1 minute)
                 # This indicates it might be a duplicate post attempt
                 if hasattr(campaign, 'last_posted_at') and campaign.last_posted_at:
                     time_since_last_post = current_time_aware - campaign.last_posted_at
-                    if time_since_last_post < timedelta(minutes=2):
+                    if time_since_last_post < timedelta(minutes=1):
                         print(f"Campaign {campaign.id} was posted very recently ({time_since_last_post.total_seconds():.0f}s ago). Skipping to prevent duplicates.")
                         continue
 
@@ -724,6 +740,7 @@ def post_video_task(queue=None):
         demo_videos_list = list(campaign.demo_videos.all())
         
         video_url = campaign.file  # Default to existing file
+        new_video_generated = False
         
         # If campaign has video arrays, generate new video from random selection
         # Also generate new video if the campaign needs fresh video (e.g., after schedule change)
@@ -751,8 +768,11 @@ def post_video_task(queue=None):
                     # Refresh campaign from database
                     campaign.refresh_from_db()
                     if campaign.status == "SUCCEEDED":
+                        # Get the newly generated video URL
                         video_url = campaign.file
+                        new_video_generated = True
                         print(f"New video generated successfully for campaign {campaign.id}")
+                        print(f"New video URL: {video_url}")
                         print(f"Campaign {campaign.id} now has {len(campaign.generated_video_ids or [])} generated videos")
                         
                         # Mark that fresh video has been generated
@@ -789,11 +809,26 @@ def post_video_task(queue=None):
                 # Fall back to existing video file if available
                 if not campaign.file:
                     continue  # Skip if no video available
+        elif campaign.needs_fresh_video and not (ugc_videos_list or demo_videos_list):
+            # Campaign needs fresh video but has no video arrays - skip posting
+            print(f"Campaign {campaign.id} needs fresh video but has no video arrays. Skipping posting.")
+            continue
         elif ugc_videos_list or demo_videos_list:
             print(f"Campaign {campaign.id} has video arrays but doesn't need fresh video generation. Using existing video.")
         else:
             print(f"Campaign {campaign.id} has no video arrays. Using existing video.")
 
+        # If we generated a new video, ensure we have a valid video URL before proceeding
+        if new_video_generated and not video_url:
+            print(f"❌ Error: New video was generated but no video URL found for campaign {campaign.id}")
+            continue  # Skip this campaign
+        
+        # Log which video we're using for posting
+        if new_video_generated:
+            print(f"🎬 Using newly generated video for posting: {video_url}")
+        else:
+            print(f"🎬 Using existing video for posting: {video_url}")
+        
         # Validate that the video file exists in MinIO before posting
         from minio import Minio
         import os

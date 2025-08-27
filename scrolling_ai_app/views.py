@@ -3322,6 +3322,8 @@ def update_campaign(request, campaign_id):
             campaign.status = 'RUNNING'
             # Mark that campaign needs fresh video generation for the new schedule
             campaign.needs_fresh_video = True
+            # Reset last_posted_at to allow posting at new scheduled times
+            campaign.last_posted_at = None
             campaign.save()
 
             for time_str in intervals:
