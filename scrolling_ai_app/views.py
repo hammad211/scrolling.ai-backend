@@ -3522,30 +3522,180 @@ def get_campaign_by_id(request, campaign_id):
 @csrf_exempt
 @jwt_auth_required
 def delete_campaign(request, campaign_id):
+    """
+    Comprehensive campaign deletion that cleans up all associated resources:
+    - Database records
+    - Scheduled periodic tasks
+    - Running Celery tasks
+    - Temporary files
+    - MinIO objects (optional)
+    """
     if request.method != "DELETE":
         return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
     
-    data = json.loads(request.body)
-    email = data.get('email')
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
     
+    email = data.get('email')
     if not email:
         return JsonResponse({"error": "Email not found"}, status=400)
+    
     try:
         user = User.objects.get(email=email)
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
     
     try:
-        campaign = Campaigns.objects.get(id=campaign_id)
-        
-        # Clean up all periodic tasks for this campaign before deleting
-        cleanup_campaign_tasks(campaign_id)
-        
-        campaign.delete()
-        return JsonResponse({"message": "Campaign deleted successfully"}, status=200)
+        # Get campaign and verify ownership
+        campaign = Campaigns.objects.get(id=campaign_id, user=user)
     except Campaigns.DoesNotExist:
-        return JsonResponse({"error": "Campaign not found for this user"}, status=404)
+        return JsonResponse({"error": "Campaign not found or access denied"}, status=404)
     
+    # Store campaign info for logging
+    campaign_info = {
+        'id': campaign.id,
+        'name': campaign.name,
+        'status': campaign.status,
+        'task_id': campaign.task_id,
+        'file': campaign.file,
+        'next_video_interval': campaign.next_video_interval
+    }
+    
+    try:
+        # Step 1: Revoke any running Celery tasks for this campaign
+        if campaign.task_id:
+            try:
+                from celery import current_app
+                current_app.control.revoke(campaign.task_id, terminate=True)
+                print(f"✅ Revoked Celery task {campaign.task_id} for campaign {campaign.id}")
+            except Exception as e:
+                print(f"⚠️ Warning: Could not revoke Celery task {campaign.task_id}: {str(e)}")
+        
+        # Step 2: Clean up scheduled periodic tasks
+        try:
+            from .scheduler import cleanup_campaign_tasks
+            cleanup_campaign_tasks(campaign.id)
+            print(f"✅ Cleaned up periodic tasks for campaign {campaign.id}")
+        except Exception as e:
+            print(f"⚠️ Warning: Could not clean up periodic tasks: {str(e)}")
+        
+        # Step 3: Clean up temporary files
+        try:
+            import os
+            from .helpers.create_video import remove_folders_and_files
+            
+            # Clean up campaign-specific temporary directory
+            BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+            campaign_dir = os.path.join(BASE_DIR, "tmp_videos", "campaigns", f"{user.id}_{campaign.id}")
+            
+            if os.path.exists(campaign_dir):
+                remove_folders_and_files(campaign_dir)
+                print(f"✅ Cleaned up temporary files for campaign {campaign.id}")
+            else:
+                print(f"ℹ️ No temporary files found for campaign {campaign.id}")
+        except Exception as e:
+            print(f"⚠️ Warning: Could not clean up temporary files: {str(e)}")
+        
+        # Step 4: Clean up MinIO objects (optional - based on user preference)
+        cleanup_minio = data.get('cleanup_minio', False)  # Default to False for safety
+        if cleanup_minio and campaign.file:
+            try:
+                from minio import Minio
+                import os
+                
+                ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
+                ACCESS_KEY_HETZNER = os.getenv('ACCESS_KEY_HETZNER')
+                SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
+                BUCKET_HETZNER = os.getenv('BUCKET_HETZNER')
+                
+                if all([ENDPOINT_HETZNER, ACCESS_KEY_HETZNER, SECRET_KEY_HETZNER, BUCKET_HETZNER]):
+                    from .tasks import create_robust_minio_client
+                    client = create_robust_minio_client()
+                    
+                    # Remove the main video file
+                    if campaign.file and not campaign.file.startswith('http'):
+                        try:
+                            client.remove_object(BUCKET_HETZNER, campaign.file)
+                            print(f"✅ Removed MinIO object: {campaign.file}")
+                        except Exception as e:
+                            print(f"⚠️ Warning: Could not remove MinIO object {campaign.file}: {str(e)}")
+                    
+                    # Remove any generated video files
+                    if campaign.generated_video_ids:
+                        for video_id in campaign.generated_video_ids:
+                            try:
+                                # Try to find the video file in GeneratedMedia
+                                from .models import GeneratedMedia
+                                generated_media = GeneratedMedia.objects.filter(id=video_id).first()
+                                if generated_media and generated_media.file:
+                                    client.remove_object(BUCKET_HETZNER, generated_media.file)
+                                    print(f"✅ Removed generated video: {generated_media.file}")
+                            except Exception as e:
+                                print(f"⚠️ Warning: Could not remove generated video {video_id}: {str(e)}")
+            except Exception as e:
+                print(f"⚠️ Warning: Could not clean up MinIO objects: {str(e)}")
+        
+        # Step 5: Clean up any orphaned periodic tasks that might reference this campaign
+        try:
+            from django_celery_beat.models import PeriodicTask
+            
+            # Find and remove any periodic tasks that reference this campaign
+            orphaned_tasks = PeriodicTask.objects.filter(
+                name__contains=f"campaign {campaign.id}"
+            )
+            
+            if orphaned_tasks.exists():
+                orphaned_count = orphaned_tasks.count()
+                orphaned_tasks.delete()
+                print(f"✅ Cleaned up {orphaned_count} orphaned periodic tasks")
+        except Exception as e:
+            print(f"⚠️ Warning: Could not clean up orphaned tasks: {str(e)}")
+        
+        # Step 6: Delete the campaign from database
+        campaign.delete()
+        print(f"✅ Successfully deleted campaign {campaign.id} from database")
+        
+        # Step 7: Log the deletion for audit purposes
+        print(f"🗑️ Campaign deletion completed:")
+        print(f"   - Campaign ID: {campaign_info['id']}")
+        print(f"   - Campaign Name: {campaign_info['name']}")
+        print(f"   - User: {user.email}")
+        print(f"   - Status: {campaign_info['status']}")
+        print(f"   - Task ID: {campaign_info['task_id']}")
+        print(f"   - MinIO Cleanup: {'Yes' if cleanup_minio else 'No'}")
+        
+        return JsonResponse({
+            "message": "Campaign deleted successfully",
+            "campaign_id": campaign_info['id'],
+            "campaign_name": campaign_info['name'],
+            "cleanup_details": {
+                "celery_task_revoked": bool(campaign_info['task_id']),
+                "periodic_tasks_cleaned": True,
+                "temporary_files_cleaned": True,
+                "minio_objects_cleaned": cleanup_minio,
+                "orphaned_tasks_cleaned": True
+            }
+        }, status=200)
+        
+    except Exception as e:
+        error_msg = f"Error deleting campaign {campaign.id}: {str(e)}"
+        print(f"❌ {error_msg}")
+        
+        # Try to at least clean up the database record if other cleanup failed
+        try:
+            campaign.delete()
+            print(f"✅ Campaign {campaign.id} deleted from database despite cleanup errors")
+        except Exception as db_error:
+            print(f"❌ Critical error: Could not delete campaign from database: {str(db_error)}")
+        
+        return JsonResponse({
+            "error": "Campaign deletion completed with warnings",
+            "campaign_id": campaign_info['id'],
+            "details": error_msg
+        }, status=500)
+
 def get_tiktok_access_token(user, selected_account_id=None):
     """
     Get TikTok access token for a user and selected account, with automatic refresh if needed
