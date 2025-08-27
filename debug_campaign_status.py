@@ -98,16 +98,18 @@ def fix_delayed_campaigns():
     print("=" * 50)
     
     delayed_campaigns = Campaigns.objects.filter(status='SCHEDULING_DELAYED')
-    print(f"Found {delayed_campaigns.count()} delayed campaigns")
+    count = delayed_campaigns.count()
+    print(f"Found {count} delayed campaigns")
     
-    if delayed_campaigns.exists():
+    if count > 0:
         # Reset to PENDING status
-        delayed_campaigns.update(status='PENDING')
-        print(f"✅ Reset {delayed_campaigns.count()} campaigns to PENDING status")
+        updated_count = delayed_campaigns.update(status='PENDING')
+        print(f"✅ Reset {updated_count} campaigns to PENDING status")
         
         # Show the fixed campaigns
-        for campaign in delayed_campaigns:
-            print(f"   - Campaign {campaign.id}: {campaign.name}")
+        fixed_campaigns = Campaigns.objects.filter(id__in=delayed_campaigns.values_list('id', flat=True))
+        for campaign in fixed_campaigns:
+            print(f"   - Campaign {campaign.id}: {campaign.name} (Status: {campaign.status})")
     else:
         print("✅ No delayed campaigns found")
 
