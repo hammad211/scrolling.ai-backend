@@ -32,7 +32,6 @@ def debug_campaign_scheduling():
         print(f"   User: {campaign.user.email}")
         print(f"   Status: {campaign.status}")
         print(f"   Created: {campaign.created_at}")
-        print(f"   Updated: {campaign.updated_at}")
         print(f"   Next Video Interval: {campaign.next_video_interval}")
         print(f"   Has TikTok Account: {'✅ Yes' if campaign.selected_tiktok_account or campaign.user.selected_account else '❌ No'}")
         print(f"   Has Video File: {'✅ Yes' if campaign.file else '❌ No'}")
