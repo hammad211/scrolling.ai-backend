@@ -178,6 +178,7 @@ class Campaigns(models.Model):
         null=True
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
     last_posted_at = models.DateTimeField(null=True, blank=True, help_text="Timestamp of the last successful post")
     
     # Keep original fields for backward compatibility
@@ -210,6 +211,9 @@ class Campaigns(models.Model):
         null=True,
         default=list
     )
+    
+    # Flag to indicate if campaign needs fresh video generation
+    needs_fresh_video = models.BooleanField(default=True, help_text="Indicates if campaign needs fresh video generation for next post")
     
     task_id = models.CharField(max_length=100, blank=True, null=True)
     file = models.TextField()

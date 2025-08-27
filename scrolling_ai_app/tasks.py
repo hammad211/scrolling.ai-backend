@@ -566,6 +566,7 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
             campaign.generated_video_ids.append(str(generated_media.id))
             campaign.status = "SUCCEEDED"
             campaign.file = object_name
+            campaign.needs_fresh_video = False  # Video generation completed successfully
             campaign.save()
             print(f"Campaign {campaign_id} updated successfully")
         except Exception as e:
@@ -668,9 +669,21 @@ def post_video_task(queue=None):
                     continue
             
             # Check if campaign is currently being processed (status indicates active processing)
-            if campaign.status in ["PENDING", "RUNNING", "PROCESSING"]:
+            # Only skip if the campaign is actively being processed, not if it's just scheduled
+            if campaign.status in ["PENDING", "PROCESSING"]:
                 print(f"Campaign {campaign.id} is currently being processed (status: {campaign.status}). Skipping to prevent duplicates.")
                 continue
+            
+            # For RUNNING status, we need to be more careful - only skip if it was recently posted
+            # This allows scheduled posts to proceed even if status is RUNNING
+            if campaign.status == "RUNNING":
+                # Check if the campaign was posted very recently (within last 2 minutes)
+                # This indicates it might be a duplicate post attempt
+                if hasattr(campaign, 'last_posted_at') and campaign.last_posted_at:
+                    time_since_last_post = current_time_aware - campaign.last_posted_at
+                    if time_since_last_post < timedelta(minutes=2):
+                        print(f"Campaign {campaign.id} was posted very recently ({time_since_last_post.total_seconds():.0f}s ago). Skipping to prevent duplicates.")
+                        continue
 
         # Smart scheduling: Check if campaign can be posted based on rate limits
         can_schedule, reason, next_available, suggested_account_id = smart_schedule_campaign(campaign.id)
@@ -713,9 +726,17 @@ def post_video_task(queue=None):
         video_url = campaign.file  # Default to existing file
         
         # If campaign has video arrays, generate new video from random selection
-        if ugc_videos_list or demo_videos_list:
+        # Also generate new video if the campaign needs fresh video (e.g., after schedule change)
+        if (ugc_videos_list or demo_videos_list) and campaign.needs_fresh_video:
             try:
                 print(f"Generating new video for campaign {campaign.id} from arrays...")
+                
+                # Set campaign status to PROCESSING to indicate video generation is starting
+                with transaction.atomic():
+                    campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
+                    campaign.status = "PROCESSING"
+                    campaign.save()
+                
                 # Trigger new video generation with random selection
                 task = process_campaign_video_task.delay(
                     campaign.id, None, None, None
@@ -733,6 +754,12 @@ def post_video_task(queue=None):
                         video_url = campaign.file
                         print(f"New video generated successfully for campaign {campaign.id}")
                         print(f"Campaign {campaign.id} now has {len(campaign.generated_video_ids or [])} generated videos")
+                        
+                        # Mark that fresh video has been generated
+                        with transaction.atomic():
+                            campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
+                            campaign.needs_fresh_video = False
+                            campaign.save()
                         break
                     elif campaign.status == "FAILED":
                         print(f"Video generation failed for campaign {campaign.id}")
@@ -762,6 +789,10 @@ def post_video_task(queue=None):
                 # Fall back to existing video file if available
                 if not campaign.file:
                     continue  # Skip if no video available
+        elif ugc_videos_list or demo_videos_list:
+            print(f"Campaign {campaign.id} has video arrays but doesn't need fresh video generation. Using existing video.")
+        else:
+            print(f"Campaign {campaign.id} has no video arrays. Using existing video.")
 
         # Validate that the video file exists in MinIO before posting
         from minio import Minio
@@ -901,8 +932,11 @@ def post_video_task(queue=None):
                 with transaction.atomic():
                     campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
                     campaign.last_posted_at = current_time_aware
+                    campaign.status = "RUNNING"  # Reset status to RUNNING after successful post
+                    campaign.needs_fresh_video = True  # Mark that next post should generate fresh video
                     campaign.save()
                     print(f"Updated last_posted_at for campaign {campaign.id}")
+                    print(f"Marked campaign {campaign.id} for fresh video generation on next post")
                 
         except requests.exceptions.RequestException as e:
             print(f"Failed for campaign {campaign.id}: {str(e)}")

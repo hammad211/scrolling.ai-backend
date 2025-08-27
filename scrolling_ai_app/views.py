@@ -3135,7 +3135,8 @@ def create_campaign(request):
         name=data.get("name", "Untitled Campaign"),
         description=data.get("description", ""),
         status="PENDING",
-        selected_tiktok_account=selected_tiktok_account
+        selected_tiktok_account=selected_tiktok_account,
+        needs_fresh_video=True  # New campaigns need fresh video generation
     )
     
     # Add video arrays to the campaign
@@ -3317,8 +3318,10 @@ def update_campaign(request, campaign_id):
             cleanup_campaign_tasks(campaign.id)
             
             campaign.next_video_interval = intervals
-            # Reset campaign status to PENDING after schedule update
+            # Reset campaign status to RUNNING after schedule update
             campaign.status = 'RUNNING'
+            # Mark that campaign needs fresh video generation for the new schedule
+            campaign.needs_fresh_video = True
             campaign.save()
 
             for time_str in intervals:
