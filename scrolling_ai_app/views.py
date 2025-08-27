@@ -28,7 +28,7 @@ load_dotenv()
 import base64
 import mimetypes
 import jwt
-from scrolling_ai_app.utils import jwt_auth_required
+from scrolling_ai_app.utils import jwt_auth_required, make_tiktok_api_request_with_retry
 from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
 from minio import Minio
 from minio.error import S3Error
@@ -3543,15 +3543,24 @@ def delete_campaign(request, campaign_id):
     
 def get_tiktok_access_token(user, selected_account_id=None):
     """
-    Get TikTok access token for a user and selected account
+    Get TikTok access token for a user and selected account, with automatic refresh if needed
     """
+    from .utils import get_valid_tiktok_access_token
+    
     print(f"Getting TikTok access token for user {user.id}, selected_account_id: {selected_account_id}")
     
     if selected_account_id:
         try:
             account = UserTikTokAccounts.objects.get(id=selected_account_id, user=user)
             print(f"Found specific account: {account.username} (ID: {account.id})")
-            return account.access_token, account
+            
+            # Get valid access token (refresh if needed)
+            success, access_token, error = get_valid_tiktok_access_token(account)
+            if success:
+                return access_token, account
+            else:
+                print(f"Failed to get valid access token for account {account.username}: {error}")
+                return None, account  # Return account for error handling
         except UserTikTokAccounts.DoesNotExist:
             print(f"Selected account ID {selected_account_id} not found for user {user.id}")
             return None, None
@@ -3559,14 +3568,28 @@ def get_tiktok_access_token(user, selected_account_id=None):
     # If no specific account selected, use user's default selected account
     if user.selected_account:
         print(f"Using user's default selected account: {user.selected_account.username} (ID: {user.selected_account.id})")
-        return user.selected_account.access_token, user.selected_account
+        
+        # Get valid access token (refresh if needed)
+        success, access_token, error = get_valid_tiktok_access_token(user.selected_account)
+        if success:
+            return access_token, user.selected_account
+        else:
+            print(f"Failed to get valid access token for default account {user.selected_account.username}: {error}")
+            return None, user.selected_account  # Return account for error handling
     
     # Fallback to first available account
     try:
         account = UserTikTokAccounts.objects.filter(user=user).first()
         if account:
             print(f"Using first available account: {account.username} (ID: {account.id})")
-            return account.access_token, account
+            
+            # Get valid access token (refresh if needed)
+            success, access_token, error = get_valid_tiktok_access_token(account)
+            if success:
+                return access_token, account
+            else:
+                print(f"Failed to get valid access token for first available account {account.username}: {error}")
+                return None, account  # Return account for error handling
         else:
             print(f"No TikTok accounts found for user {user.id}")
             return None, None
@@ -3630,7 +3653,16 @@ def post_video(request):
     ACCESS_TOKEN, account = get_tiktok_access_token(user, selected_account_id)
     
     if not ACCESS_TOKEN or not account:
-        return JsonResponse({"error": "No TikTok account found or invalid account selected"}, status=404)
+        if account:
+            # Account exists but token refresh failed
+            return JsonResponse({
+                "error": "TikTok account authentication failed",
+                "details": "Access token is invalid and could not be refreshed. Please reconnect your TikTok account.",
+                "account_id": account.id,
+                "username": account.username
+            }, status=401)
+        else:
+            return JsonResponse({"error": "No TikTok account found or invalid account selected"}, status=404)
     
     print(f"Using TikTok account: {account.username} (ID: {account.id})")
     print("Video Url", video_url)
@@ -3683,12 +3715,10 @@ def post_video(request):
     chunk_size = video_size
     total_chunk_count = 1
 
-    # TikTok publish init
+    # TikTok publish init with automatic token refresh
+    from .utils import make_tiktok_api_request_with_retry
+    
     url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
-    headers = {
-        "Authorization": f"Bearer {ACCESS_TOKEN}",
-        "Content-Type": "application/json"
-    }
     payload = {
         "post_info": {
             "title": caption if caption else "#testing",
@@ -3706,16 +3736,20 @@ def post_video(request):
         }
     }
 
-    try:
-        init_response = requests.post(url, headers=headers, json=payload)
-        upload_response = None  # Initialize upload_response
-        result = None  # Initialize result variable
-    except requests.exceptions.RequestException as e:
-        print(f"❌ Failed to connect to TikTok API: {str(e)}")
+    # Make TikTok API request with automatic token refresh
+    success, init_response, error = make_tiktok_api_request_with_retry(
+        account, 'POST', url, json_data=payload
+    )
+    
+    upload_response = None  # Initialize upload_response
+    result = None  # Initialize result variable
+    
+    if not success:
+        print(f"❌ Failed to initialize TikTok video publish: {error}")
         result = {
-            "error": "Failed to connect to TikTok API",
+            "error": "Failed to initialize TikTok video publish",
             "status_code": 500,
-            "details": f"Network error: {str(e)}"
+            "details": error
         }
         shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
         return JsonResponse(result, status=500)
@@ -3781,6 +3815,17 @@ def post_video(request):
                 # Return rate limit error immediately
                 shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
                 return JsonResponse(result, status=429)
+            elif upload_response.status_code == 401:
+                print("❌ TikTok API authentication failed during upload")
+                result = {
+                    "error": "TikTok authentication failed",
+                    "status_code": 401,
+                    "details": "Access token is invalid and could not be refreshed. Please reconnect your TikTok account.",
+                    "account_id": account.id,
+                    "username": account.username
+                }
+                shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+                return JsonResponse(result, status=401)
             else:
                 result = {
                     "error": "Failed to upload video to TikTok",
@@ -3808,6 +3853,17 @@ def post_video(request):
             # Return rate limit error immediately
             shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
             return JsonResponse(result, status=429)
+        elif init_response.status_code == 401:
+            print("❌ TikTok API authentication failed during initialization")
+            result = {
+                "error": "TikTok authentication failed",
+                "status_code": 401,
+                "details": "Access token is invalid and could not be refreshed. Please reconnect your TikTok account.",
+                "account_id": account.id,
+                "username": account.username
+            }
+            shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+            return JsonResponse(result, status=401)
         else:
             result = {
                 "error": "Failed to publish video.",
@@ -3970,7 +4026,16 @@ def post_ugc_video(request):
     ACCESS_TOKEN, account = get_tiktok_access_token(user, selected_account_id)
     
     if not ACCESS_TOKEN or not account:
-        return JsonResponse({"error": "No TikTok account found or invalid account selected"}, status=404)
+        if account:
+            # Account exists but token refresh failed
+            return JsonResponse({
+                "error": "TikTok account authentication failed",
+                "details": "Access token is invalid and could not be refreshed. Please reconnect your TikTok account.",
+                "account_id": account.id,
+                "username": account.username
+            }, status=401)
+        else:
+            return JsonResponse({"error": "No TikTok account found or invalid account selected"}, status=404)
     
     print(f"Using TikTok account: {account.username} (ID: {account.id})")
     print("UGC Video File:", ugc_video.file)
@@ -4024,12 +4089,8 @@ def post_ugc_video(request):
     chunk_size = video_size
     total_chunk_count = 1
 
-    # TikTok publish init
+    # TikTok publish init with automatic token refresh
     url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
-    headers = {
-        "Authorization": f"Bearer {ACCESS_TOKEN}",
-        "Content-Type": "application/json"
-    }
     payload = {
         "post_info": {
             "title": caption if caption else "#video",
@@ -4047,7 +4108,20 @@ def post_ugc_video(request):
         }
     }
 
-    init_response = requests.post(url, headers=headers, json=payload)
+    # Make TikTok API request with automatic token refresh
+    success, init_response, error = make_tiktok_api_request_with_retry(
+        account, 'POST', url, json_data=payload
+    )
+    
+    if not success:
+        print(f"❌ Failed to initialize TikTok UGC video publish: {error}")
+        result = {
+            "error": "Failed to initialize TikTok UGC video publish",
+            "status_code": 500,
+            "details": error
+        }
+        shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+        return JsonResponse(result, status=500)
     upload_response = None
     
     if init_response.ok:
@@ -4098,6 +4172,17 @@ def post_ugc_video(request):
                 # Return rate limit error immediately
                 shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
                 return JsonResponse(result, status=429)
+            elif upload_response.status_code == 401:
+                print("❌ TikTok API authentication failed during UGC video upload")
+                result = {
+                    "error": "TikTok authentication failed",
+                    "status_code": 401,
+                    "details": "Access token is invalid and could not be refreshed. Please reconnect your TikTok account.",
+                    "account_id": account.id,
+                    "username": account.username
+                }
+                shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+                return JsonResponse(result, status=401)
             else:
                 result = {
                     "error": "Failed to upload UGC video to TikTok",
@@ -4121,6 +4206,17 @@ def post_ugc_video(request):
             # Return rate limit error immediately
             shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
             return JsonResponse(result, status=429)
+        elif init_response.status_code == 401:
+            print("❌ TikTok API authentication failed during UGC video initialization")
+            result = {
+                "error": "TikTok authentication failed",
+                "status_code": 401,
+                "details": "Access token is invalid and could not be refreshed. Please reconnect your TikTok account.",
+                "account_id": account.id,
+                "username": account.username
+            }
+            shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+            return JsonResponse(result, status=401)
         else:
             result = {
                 "error": "Failed to publish UGC video.",
@@ -5194,3 +5290,54 @@ def upload_default_avatars(request):
         "message": "Default avatar uploaded successfully",
         "avatar_id": default_avatar.id
     }, status=201)
+
+@csrf_exempt
+@jwt_auth_required
+def refresh_tiktok_token(request):
+    """
+    Manually refresh TikTok access token for a specific account
+    """
+    try:
+        data = json.loads(request.body)
+        email = data.get('email')
+        account_id = data.get('account_id')
+        
+        if not email:
+            return JsonResponse({"error": "Email is required"}, status=400)
+        
+        if not account_id:
+            return JsonResponse({"error": "Account ID is required"}, status=400)
+        
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        try:
+            account = UserTikTokAccounts.objects.get(id=account_id, user=user)
+        except UserTikTokAccounts.DoesNotExist:
+            return JsonResponse({"error": "TikTok account not found"}, status=404)
+        
+        # Attempt to refresh the token
+        from .utils import refresh_tiktok_access_token
+        success, new_access_token, new_refresh_token, error = refresh_tiktok_access_token(account)
+        
+        if success:
+            return JsonResponse({
+                "message": "TikTok token refreshed successfully",
+                "account_id": account.id,
+                "username": account.username,
+                "expires_at": account.expires_at.isoformat() if account.expires_at else None
+            }, status=200)
+        else:
+            return JsonResponse({
+                "error": "Failed to refresh TikTok token",
+                "details": error,
+                "account_id": account.id,
+                "username": account.username
+            }, status=400)
+            
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+    except Exception as e:
+        return JsonResponse({"error": f"Unexpected error: {str(e)}"}, status=500)

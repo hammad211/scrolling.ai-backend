@@ -234,6 +234,9 @@ class UserTikTokAccounts(models.Model):
     refresh_token = models.TextField( null=True, blank=True)
     username = models.TextField( null=True, blank=True)
     avatar_url = models.TextField( null=True, blank=True)
+    expires_at = models.DateTimeField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
 class TikTokUploadHistory(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -280,3 +283,142 @@ class UserAudio(models.Model):
 
 #     def __str__(self):
 #         return f"User: {self.user.email} | Image ID: {self.image_id} | Video ID: {self.video_id}"
+
+class TikTokRateLimit(models.Model):
+    """
+    Tracks TikTok API rate limits per account to enable smart scheduling
+    """
+    account = models.ForeignKey(UserTikTokAccounts, on_delete=models.CASCADE, related_name='rate_limits')
+    
+    # Rate limit tracking
+    api_calls_last_minute = models.IntegerField(default=0, help_text="API calls made in the last minute")
+    posts_today = models.IntegerField(default=0, help_text="Posts made today")
+    
+    # Timestamps for tracking
+    last_api_call = models.DateTimeField(null=True, blank=True, help_text="Timestamp of last API call")
+    last_post_time = models.DateTimeField(null=True, blank=True, help_text="Timestamp of last post")
+    rate_limit_hit_at = models.DateTimeField(null=True, blank=True, help_text="When rate limit was last hit")
+    
+    # Rate limit status
+    is_rate_limited = models.BooleanField(default=False, help_text="Whether account is currently rate limited")
+    rate_limit_reset_time = models.DateTimeField(null=True, blank=True, help_text="When rate limit will reset")
+    
+    # Smart scheduling
+    next_available_post_time = models.DateTimeField(null=True, blank=True, help_text="Next time a post can be made")
+    cooldown_until = models.DateTimeField(null=True, blank=True, help_text="Cooldown period until next API call")
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        unique_together = ['account']
+        ordering = ['-updated_at']
+    
+    def __str__(self):
+        return f"Rate Limit - {self.account.username} ({self.account.user.email})"
+    
+    def can_make_api_call(self):
+        """Check if account can make an API call without hitting rate limit"""
+        from django.utils import timezone
+        from datetime import timedelta
+        
+        now = timezone.now()
+        
+        # Check if currently rate limited
+        if self.is_rate_limited and self.rate_limit_reset_time and now < self.rate_limit_reset_time:
+            return False
+        
+        # Check minute-based rate limit (6 calls per minute)
+        if self.last_api_call:
+            time_since_last_call = now - self.last_api_call
+            if time_since_last_call < timedelta(minutes=1) and self.api_calls_last_minute >= 6:
+                return False
+        
+        # Check cooldown period
+        if self.cooldown_until and now < self.cooldown_until:
+            return False
+        
+        return True
+    
+    def can_make_post(self):
+        """Check if account can make a post without hitting daily limit"""
+        from django.utils import timezone
+        from datetime import timedelta
+        
+        now = timezone.now()
+        
+        # Check daily post limit (15 posts per day)
+        if self.posts_today >= 15:
+            # Reset counter if it's a new day
+            if self.last_post_time and self.last_post_time.date() < now.date():
+                self.posts_today = 0
+                self.save()
+            else:
+                return False
+        
+        # Check if next available post time has passed
+        if self.next_available_post_time and now < self.next_available_post_time:
+            return False
+        
+        return True
+    
+    def record_api_call(self):
+        """Record an API call and update rate limit tracking"""
+        from django.utils import timezone
+        from datetime import timedelta
+        
+        now = timezone.now()
+        
+        # Reset minute counter if more than 1 minute has passed
+        if self.last_api_call and (now - self.last_api_call) > timedelta(minutes=1):
+            self.api_calls_last_minute = 0
+        
+        # Increment API call counter
+        self.api_calls_last_minute += 1
+        self.last_api_call = now
+        
+        # Set cooldown if approaching rate limit
+        if self.api_calls_last_minute >= 5:  # Warning threshold
+            self.cooldown_until = now + timedelta(minutes=1)
+        
+        self.save()
+    
+    def record_post(self):
+        """Record a successful post and update daily tracking"""
+        from django.utils import timezone
+        from datetime import timedelta
+        
+        now = timezone.now()
+        
+        # Reset daily counter if it's a new day
+        if self.last_post_time and self.last_post_time.date() < now.date():
+            self.posts_today = 0
+        
+        # Increment post counter
+        self.posts_today += 1
+        self.last_post_time = now
+        
+        # Set next available post time (minimum 1 minute between posts)
+        self.next_available_post_time = now + timedelta(minutes=1)
+        
+        self.save()
+    
+    def mark_rate_limited(self, reset_minutes=60):
+        """Mark account as rate limited"""
+        from django.utils import timezone
+        from datetime import timedelta
+        
+        now = timezone.now()
+        self.is_rate_limited = True
+        self.rate_limit_hit_at = now
+        self.rate_limit_reset_time = now + timedelta(minutes=reset_minutes)
+        self.cooldown_until = self.rate_limit_reset_time
+        self.save()
+    
+    def reset_rate_limit(self):
+        """Reset rate limit status"""
+        self.is_rate_limited = False
+        self.rate_limit_hit_at = None
+        self.rate_limit_reset_time = None
+        self.cooldown_until = None
+        self.save()

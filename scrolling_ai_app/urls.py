@@ -80,4 +80,5 @@ urlpatterns = [
     path('api/add-account/', views.add_accounts, name='add_accounts'),
     path('api/get-all-accounts/', views.get_all_accounts, name='get_all_accounts'),
     path('api/update-selected-account/', views.update_selected_account, name='update_selected_account'),
+    path('api/refresh-tiktok-token/', views.refresh_tiktok_token, name='refresh_tiktok_token'),
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

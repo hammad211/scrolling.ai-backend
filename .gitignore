@@ -14,3 +14,27 @@ test_subscription.py
 test_subscription_fix.py
 tmp_videos/
 tmp_videos/*
+
+# Celery logs and PID files
+logs/
+pids/
+*.log
+*.pid
+
+# Celery temporary files
+celerybeat-schedule
+celerybeat.pid
+
+# Django and Celery specific log files
+django_app.log
+celery.log
+celery_beat.log
+default_worker.log
+high_priority.log
+video_processor.log
+tiktok_poster.log
+file_manager.log
+scheduler.log
+
+# Documentation files
+DISTRIBUTED_CELERY_SYSTEM.md

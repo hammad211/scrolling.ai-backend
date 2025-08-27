@@ -93,7 +93,7 @@ def upload_to_minio_with_retry(client, bucket_name, object_name, file_path, cont
     
     return False
 
-@shared_task
+@shared_task(queue='tiktok_posting')
 def post_video(campaign_id):
     print(f"Posting video for campaign {campaign_id}")
     
@@ -157,10 +157,34 @@ def post_video(campaign_id):
         response = requests.post(url, json=payload)
         print(f"Post video response for campaign {campaign.id}: {response.status_code} - {response.text}")
         
+        # Handle authentication errors in Celery tasks
+        if response.status_code == 401:
+            print(f"❌ TikTok authentication failed for campaign {campaign.id}")
+            print(f"Authentication error response: {response.text}")
+            
+            # Try to parse the error response
+            try:
+                error_data = response.json()
+                error_message = error_data.get('error', 'TikTok authentication failed')
+                error_details = error_data.get('details', 'Access token is invalid')
+            except (ValueError, KeyError):
+                error_message = "TikTok authentication failed"
+                error_details = "Access token is invalid"
+            
+            print(f"Authentication error for campaign {campaign.id}: {error_message}")
+            print(f"Error details: {error_details}")
+            
+            # Update campaign status to indicate authentication error
+            campaign.status = "AUTH_ERROR"
+            campaign.save()
+            
+            # Don't retry - authentication errors need user intervention
+            return
+        
     except Exception as e:
         print(f"Error posting video for campaign {campaign_id}: {str(e)}")
 
-@shared_task(bind=True)
+@shared_task(bind=True, queue='video_processing')
 def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, uploaded_video_id=None):
     """Process campaign video with new selection logic: one video from uploaded/UGC/default + demo + sound"""
     user_dir = None
@@ -589,12 +613,19 @@ def process_campaign_video_task(self, campaign_id, media_id=None, demo_id=None, 
         print(f"Campaign {campaign_id} processing failed permanently. No retry.")
         return
 
-@shared_task
-def post_video_task():
-    """Scheduled task to post videos at specified intervals"""
+@shared_task(queue='tiktok_posting')
+def post_video_task(queue=None):
+    """Scheduled task to post videos at specified intervals with smart rate limit management"""
     from django.utils import timezone
     from django.db import transaction
     from datetime import timedelta
+    from .rate_limit_utils import (
+        smart_schedule_campaign, 
+        record_api_call, 
+        record_successful_post, 
+        mark_account_rate_limited,
+        check_account_availability
+    )
     
     campaigns = Campaigns.objects.all()
     url = f"{settings.SERVER_URL}/api/post-video/"
@@ -641,8 +672,23 @@ def post_video_task():
                 print(f"Campaign {campaign.id} is currently being processed (status: {campaign.status}). Skipping to prevent duplicates.")
                 continue
 
+        # Smart scheduling: Check if campaign can be posted based on rate limits
+        can_schedule, reason, next_available, suggested_account_id = smart_schedule_campaign(campaign.id)
+        
+        if not can_schedule:
+            print(f"⚠️ Campaign {campaign.id} cannot be scheduled: {reason}")
+            if next_available:
+                print(f"   Next available time: {next_available}")
+            
+            # Update campaign status to indicate scheduling delay
+            with transaction.atomic():
+                campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
+                campaign.status = "SCHEDULING_DELAYED"
+                campaign.save()
+            continue
+        
         # Get the selected TikTok account ID for this campaign
-        selected_account_id = None
+        selected_account_id = suggested_account_id or None
         if campaign.selected_tiktok_account:
             selected_account_id = campaign.selected_tiktok_account.id
             print(f"Campaign {campaign.id} using campaign-specific TikTok account: {campaign.selected_tiktok_account.username}")
@@ -652,6 +698,12 @@ def post_video_task():
             print(f"Campaign {campaign.id} using user's default TikTok account: {campaign.user.selected_account.username}")
         else:
             print(f"Campaign {campaign.id} has no TikTok account selected - skipping")
+            continue
+        
+        # Final availability check before proceeding
+        can_post, reason, next_available = check_account_availability(selected_account_id)
+        if not can_post:
+            print(f"⚠️ Account {selected_account_id} not available for campaign {campaign.id}: {reason}")
             continue
 
         # Check if campaign has video arrays and needs new video generation
@@ -752,6 +804,10 @@ def post_video_task():
         try:
             print(f"Sending POST for campaign {campaign.id} at {current_time}")
             print(f"Using TikTok account ID: {selected_account_id}")
+            
+            # Record API call for rate limit tracking
+            record_api_call(selected_account_id)
+            
             response = requests.post(url, json=payload)
             print(f"Response [{campaign.id}]: {response.status_code} - {response.text}")
             
@@ -773,6 +829,9 @@ def post_video_task():
                 print(f"Rate limit error for campaign {campaign.id}: {error_message}")
                 print(f"Error details: {error_details}")
                 
+                # Mark account as rate limited in our tracking system
+                mark_account_rate_limited(selected_account_id, reset_minutes=60)
+                
                 # Update campaign status to indicate rate limit
                 with transaction.atomic():
                     campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
@@ -782,8 +841,34 @@ def post_video_task():
                 # Continue to next campaign instead of retrying
                 continue
                 
+            # Handle authentication errors
+            elif response.status_code == 401:
+                print(f"❌ TikTok authentication failed for campaign {campaign.id}")
+                print(f"Authentication error response: {response.text}")
+                
+                # Try to parse the error response
+                try:
+                    error_data = response.json()
+                    error_message = error_data.get('error', 'TikTok authentication failed')
+                    error_details = error_data.get('details', 'Access token is invalid')
+                except (ValueError, KeyError):
+                    error_message = "TikTok authentication failed"
+                    error_details = "Access token is invalid"
+                
+                print(f"Authentication error for campaign {campaign.id}: {error_message}")
+                print(f"Error details: {error_details}")
+                
+                # Update campaign status to indicate authentication error
+                with transaction.atomic():
+                    campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
+                    campaign.status = "AUTH_ERROR"
+                    campaign.save()
+                
+                # Don't retry - authentication errors need user intervention
+                continue
+                
             # Handle other API errors
-            elif response.status_code >= 400 and response.status_code != 429:
+            elif response.status_code >= 400 and response.status_code not in [401, 429]:
                 print(f"❌ TikTok API error for campaign {campaign.id}: {response.status_code}")
                 print(f"Error response: {response.text}")
                 
@@ -808,6 +893,10 @@ def post_video_task():
             # Success case - update last_posted_at only on successful posts
             elif response.status_code == 200:
                 print(f"✅ Successfully posted campaign {campaign.id}")
+                
+                # Record successful post for rate limit tracking
+                record_successful_post(selected_account_id)
+                
                 # Update last_posted_at timestamp to prevent duplicate posts
                 with transaction.atomic():
                     campaign = Campaigns.objects.select_for_update().get(id=campaign.id)
