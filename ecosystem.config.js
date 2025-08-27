@@ -3,9 +3,9 @@ module.exports = {
     // Celery Beat Scheduler
     {
       name: 'celery-beat',
-      script: 'celery',
+      script: '/var/www/scrolling.ai-backend/venv/bin/celery',
       args: '-A scrolling_ai beat --loglevel=info --scheduler=django_celery_beat.schedulers:DatabaseScheduler',
-      cwd: '/home/hp/OptimaGeeks/scrolling.ai-backend',
+      cwd: '/var/www/scrolling.ai-backend',
       instances: 1,
       autorestart: true,
       watch: false,
@@ -23,9 +23,9 @@ module.exports = {
     // High Priority Worker (for urgent tasks)
     {
       name: 'celery-high-priority',
-      script: 'celery',
+      script: '/var/www/scrolling.ai-backend/venv/bin/celery',
       args: '-A scrolling_ai worker --loglevel=info --queues=high_priority --concurrency=2',
-      cwd: '/home/hp/OptimaGeeks/scrolling.ai-backend',
+      cwd: '/var/www/scrolling.ai-backend',
       instances: 1,
       autorestart: true,
       watch: false,
@@ -43,9 +43,9 @@ module.exports = {
     // Default Worker (for general tasks)
     {
       name: 'celery-default',
-      script: 'celery',
+      script: '/var/www/scrolling.ai-backend/venv/bin/celery',
       args: '-A scrolling_ai worker --loglevel=info --queues=default --concurrency=4',
-      cwd: '/home/hp/OptimaGeeks/scrolling.ai-backend',
+      cwd: '/var/www/scrolling.ai-backend',
       instances: 1,
       autorestart: true,
       watch: false,
@@ -63,9 +63,9 @@ module.exports = {
     // Video Processing Worker (CPU intensive)
     {
       name: 'celery-video-processing',
-      script: 'celery',
+      script: '/var/www/scrolling.ai-backend/venv/bin/celery',
       args: '-A scrolling_ai worker --loglevel=info --queues=video_processing --concurrency=2',
-      cwd: '/home/hp/OptimaGeeks/scrolling.ai-backend',
+      cwd: '/var/www/scrolling.ai-backend',
       instances: 1,
       autorestart: true,
       watch: false,
@@ -83,9 +83,9 @@ module.exports = {
     // TikTok Posting Worker (API intensive)
     {
       name: 'celery-tiktok-posting',
-      script: 'celery',
+      script: '/var/www/scrolling.ai-backend/venv/bin/celery',
       args: '-A scrolling_ai worker --loglevel=info --queues=tiktok_posting --concurrency=3',
-      cwd: '/home/hp/OptimaGeeks/scrolling.ai-backend',
+      cwd: '/var/www/scrolling.ai-backend',
       instances: 1,
       autorestart: true,
       watch: false,
@@ -103,9 +103,9 @@ module.exports = {
     // File Management Worker (I/O intensive)
     {
       name: 'celery-file-management',
-      script: 'celery',
+      script: '/var/www/scrolling.ai-backend/venv/bin/celery',
       args: '-A scrolling_ai worker --loglevel=info --queues=file_management --concurrency=2',
-      cwd: '/home/hp/OptimaGeeks/scrolling.ai-backend',
+      cwd: '/var/www/scrolling.ai-backend',
       instances: 1,
       autorestart: true,
       watch: false,
@@ -123,9 +123,9 @@ module.exports = {
     // Scheduler Worker (coordination tasks)
     {
       name: 'celery-scheduler',
-      script: 'celery',
+      script: '/var/www/scrolling.ai-backend/venv/bin/celery',
       args: '-A scrolling_ai worker --loglevel=info --queues=scheduler --concurrency=1',
-      cwd: '/home/hp/OptimaGeeks/scrolling.ai-backend',
+      cwd: '/var/www/scrolling.ai-backend',
       instances: 1,
       autorestart: true,
       watch: false,
