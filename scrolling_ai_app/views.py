@@ -3318,7 +3318,7 @@ def update_campaign(request, campaign_id):
             
             campaign.next_video_interval = intervals
             # Reset campaign status to PENDING after schedule update
-            campaign.status = 'PENDING'
+            campaign.status = 'RUNNING'
             campaign.save()
 
             for time_str in intervals:
