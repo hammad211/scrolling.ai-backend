@@ -14,6 +14,9 @@ test_subscription.py
 test_subscription_fix.py
 tmp_videos/
 tmp_videos/*
+node_modules/
+package-lock.json
+package.json
 
 # Celery logs and PID files
 logs/
