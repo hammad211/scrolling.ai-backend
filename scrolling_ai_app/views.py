@@ -51,6 +51,7 @@ from requests.exceptions import SSLError as RequestsSSLError
 import urllib3
 import subprocess
 import tempfile
+from .utils import get_valid_tiktok_access_token
 
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
@@ -4452,6 +4453,15 @@ def get_all_accounts(request):
 
     # Fetch all TikTok accounts for this user
     accounts = UserTikTokAccounts.objects.filter(user=user)
+    print("Fetched accounts:", accounts.count())
+    
+    for acc in accounts:
+        # Call your function to get a valid token
+        success, access_token, error = get_valid_tiktok_access_token(acc)
+        if success:
+            # Update only the access_token (or any other field if needed)
+            acc.access_token = access_token
+            print(f"Token refreshed for account {acc.id}")
 
     # Serialize the accounts
     accounts_data = [

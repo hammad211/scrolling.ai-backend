@@ -22,4 +22,5 @@ django_celery_beat==2.8.1
 replicate==1.0.7
 Pillow==11.2.1
 numpy==1.24.3
-redis==4.5.4
+redis>=4.6,<5
+pytz>=2024.1
