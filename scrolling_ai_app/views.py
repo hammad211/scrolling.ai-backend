@@ -2323,6 +2323,7 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
 @shared_task(bind=True)
 def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, found_demo, alignment, sound_id=None, user_audio_id=None, *args, **kwargs):
     try:
+        print(f"🎵 UGC Video Task - Sound ID: {sound_id}, User Audio ID: {user_audio_id}")
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
         user = User.objects.get(id=user_id)
         media = GeneratedUGCMedia.objects.get(id=media_id)
@@ -2363,6 +2364,8 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
 
         # Add audio to the final video if specified
         audio_path = None
+        print(f"🎵 Audio Selection Logic - sound_id: {sound_id}, user_audio_id: {user_audio_id}")
+        
         if sound_id:
             try:
                 # Get TikTok sound
@@ -2372,9 +2375,9 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
                 client = create_robust_minio_client()
                 client.fget_object(BUCKET_HETZNER, sound.audio_file, audio_temp_path)
                 audio_path = audio_temp_path
-                print(f"Using TikTok sound: {sound.name}")
+                print(f"✅ Using TikTok sound: {sound.name} (ID: {sound_id})")
             except Exception as e:
-                print(f"Error getting TikTok sound: {str(e)}")
+                print(f"❌ Error getting TikTok sound: {str(e)}")
         elif user_audio_id:
             try:
                 # Get user audio
@@ -2384,9 +2387,11 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
                 client = create_robust_minio_client()
                 client.fget_object(BUCKET_HETZNER, user_audio.audio_file, audio_temp_path)
                 audio_path = audio_temp_path
-                print(f"Using user audio: {user_audio.name}")
+                print(f"✅ Using user audio: {user_audio.name} (ID: {user_audio_id})")
             except Exception as e:
-                print(f"Error getting user audio: {str(e)}")
+                print(f"❌ Error getting user audio: {str(e)}")
+        else:
+            print("ℹ️ No audio specified - video will be created without audio")
 
         # Add audio to video if audio path is available
         if audio_path and os.path.exists(audio_path):
@@ -2616,14 +2621,18 @@ def create_UGC_ad_video(request):
     )
 
     try:
-        # Handle both old and new task signatures
-        task_args = [media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment]
-        if sound_id is not None:
-            task_args.append(sound_id)
-        if user_audio_id is not None:
-            task_args.append(user_audio_id)
-            
-        task = process_ugc_video_task.delay(*task_args)
+        # Call task with proper keyword arguments to ensure correct parameter mapping
+        task = process_ugc_video_task.delay(
+            media.id, 
+            user.id, 
+            hook, 
+            avatar_url, 
+            demo_url, 
+            found_demo, 
+            alignment,
+            sound_id=sound_id,
+            user_audio_id=user_audio_id
+        )
         media.task_id = task.id
         media.save()
         
