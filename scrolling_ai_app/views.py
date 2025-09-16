@@ -4341,6 +4341,15 @@ def post_ugc_video(request):
                 }
                 shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
                 return JsonResponse(result, status=401)
+            elif upload_response.status_code == 403:
+                print("❌ TikTok API access forbidden during UGC video upload")
+                result = {
+                    "error": "Failed to upload UGC video to TikTok",
+                    "status_code": 403,
+                    "details": upload_response.text or upload_response.reason
+                }
+                shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+                return JsonResponse(result, status=403)
             else:
                 result = {
                     "error": "Failed to upload UGC video to TikTok",
@@ -4375,6 +4384,15 @@ def post_ugc_video(request):
             }
             shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
             return JsonResponse(result, status=401)
+        elif init_response.status_code == 403:
+            print("❌ TikTok API access forbidden during UGC video initialization")
+            result = {
+                "error": "Failed to publish UGC video.",
+                "status_code": 403,
+                "details": init_response.text
+            }
+            shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+            return JsonResponse(result, status=403)
         else:
             result = {
                 "error": "Failed to publish UGC video.",
@@ -4392,10 +4410,23 @@ def post_ugc_video(request):
     if success:
         return JsonResponse(result, status=200)
     else:
-        # Check if it's a rate limit error
-        if isinstance(result, dict) and result.get('rate_limited'):
-            return JsonResponse(result, status=429)
+        # Preserve the original TikTok API status code if available
+        if isinstance(result, dict) and 'status_code' in result:
+            tiktok_status_code = result['status_code']
+            # Map TikTok API status codes to appropriate HTTP status codes
+            if tiktok_status_code == 403:
+                return JsonResponse(result, status=403)
+            elif tiktok_status_code == 429:
+                return JsonResponse(result, status=429)
+            elif tiktok_status_code == 401:
+                return JsonResponse(result, status=401)
+            elif tiktok_status_code == 400:
+                return JsonResponse(result, status=400)
+            else:
+                # For other TikTok status codes, return them as-is
+                return JsonResponse(result, status=tiktok_status_code)
         else:
+            # Fallback to 500 if no status code is available
             return JsonResponse(result, status=500)
 
 
