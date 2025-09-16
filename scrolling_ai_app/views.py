@@ -3326,12 +3326,12 @@ def update_campaign(request, campaign_id):
             campaign.last_posted_at = None
             campaign.save()
 
-            for time_str in intervals:
-                try:
-                    hour, minute = map(int, time_str.split(":"))
-                    schedule_post(campaign.id, hour, minute)
-                except ValueError:
-                    return JsonResponse({"error": f"Invalid time format in '{time_str}'. Use HH:MM format."}, status=400)
+            # NOTE: Individual campaign scheduling is disabled to prevent double posting
+            # The bulk posting system (post_video_task) handles all campaign posting
+            # and includes proper video generation logic
+            # Clean up any existing individual tasks for this campaign to prevent conflicts
+            cleanup_campaign_tasks(campaign.id)
+            print(f"Campaign {campaign.id} scheduled for bulk posting at intervals: {intervals}")
         else:
             return JsonResponse({"error": "Invalid format for next_video_interval. Must be a list of time strings like ['13:00', '02:00']."}, status=400)
 
@@ -4509,6 +4509,134 @@ def update_selected_account(request):
         return JsonResponse({"error": str(e)}, status=500)
 
 
+
+@csrf_exempt
+@jwt_auth_required
+def disconnect_account(request):
+    """
+    Completely disconnect and remove a TikTok account from everywhere in the system.
+    
+    This API will:
+    1. Remove the account from UserTikTokAccounts
+    2. Clear any references to this account in User.selected_account
+    3. Clear any references to this account in Campaigns.selected_tiktok_account
+    4. Remove associated TikTokRateLimit records
+    5. Update any campaigns that were using this account to use user's default account
+    6. Clean up any related data
+    
+    Payload:
+    - email: User's email address
+    - account_id: TikTok account ID to disconnect
+    """
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    
+    try:
+        data = json.loads(request.body)
+        email = data.get('email')
+        account_id = data.get('account_id')
+        
+        if not email or not account_id:
+            return JsonResponse({"error": "Email and account_id are required"}, status=400)
+        
+        # Get the user
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        # Get the TikTok account
+        try:
+            tiktok_account = UserTikTokAccounts.objects.get(id=account_id, user=user)
+        except UserTikTokAccounts.DoesNotExist:
+            return JsonResponse({"error": "TikTok account not found or doesn't belong to this user"}, status=404)
+        
+        # Store account info for logging
+        account_username = tiktok_account.username or "Unknown"
+        account_info = f"{account_username} (ID: {account_id})"
+        
+        print(f"🔄 Starting account disconnection for {account_info} (User: {email})")
+        
+        # Start comprehensive cleanup
+        cleanup_results = {
+            'account_id': account_id,
+            'account_username': account_username,
+            'user_email': email,
+            'cleanup_steps': []
+        }
+        
+        # Step 1: Update User's selected_account if it's the account being disconnected
+        if user.selected_account and user.selected_account.id == account_id:
+            user.selected_account = None
+            user.save()
+            cleanup_results['cleanup_steps'].append("Cleared user's default selected account")
+            print(f"✅ Cleared user's default selected account")
+        
+        # Step 2: Update Campaigns that use this account
+        campaigns_using_account = Campaigns.objects.filter(selected_tiktok_account=tiktok_account)
+        campaigns_count = campaigns_using_account.count()
+        
+        if campaigns_count > 0:
+            # Update campaigns to use user's default account (if available) or None
+            default_account = UserTikTokAccounts.objects.filter(user=user).exclude(id=account_id).first()
+            
+            for campaign in campaigns_using_account:
+                campaign.selected_tiktok_account = default_account
+                campaign.save()
+            
+            cleanup_results['cleanup_steps'].append(f"Updated {campaigns_count} campaigns to use different account")
+            print(f"✅ Updated {campaigns_count} campaigns to use different account")
+        
+        # Step 3: Remove TikTokRateLimit records for this account
+        from .models import TikTokRateLimit
+        rate_limit_records = TikTokRateLimit.objects.filter(account=tiktok_account)
+        rate_limit_count = rate_limit_records.count()
+        
+        if rate_limit_count > 0:
+            rate_limit_records.delete()
+            cleanup_results['cleanup_steps'].append(f"Removed {rate_limit_count} rate limit records")
+            print(f"✅ Removed {rate_limit_count} rate limit records")
+        
+        # Step 4: Clean up any periodic tasks that might reference this account
+        from django_celery_beat.models import PeriodicTask
+        from .scheduler import cleanup_campaign_tasks
+        
+        # This is a safety measure - clean up any individual campaign tasks
+        # (though they should already be disabled)
+        try:
+            cleanup_campaign_tasks(account_id)  # This will clean up any tasks with this account
+            cleanup_results['cleanup_steps'].append("Cleaned up any related periodic tasks")
+            print(f"✅ Cleaned up any related periodic tasks")
+        except Exception as e:
+            print(f"⚠️ Warning: Could not clean up periodic tasks: {str(e)}")
+            cleanup_results['cleanup_steps'].append(f"Periodic task cleanup warning: {str(e)}")
+        
+        # Step 5: Finally, delete the TikTok account itself
+        tiktok_account.delete()
+        cleanup_results['cleanup_steps'].append("Deleted TikTok account record")
+        print(f"✅ Deleted TikTok account record")
+        
+        # Step 6: Verify cleanup
+        remaining_accounts = UserTikTokAccounts.objects.filter(user=user).count()
+        cleanup_results['remaining_accounts'] = remaining_accounts
+        
+        print(f"🎯 Account disconnection completed for {account_info}")
+        print(f"📊 User now has {remaining_accounts} remaining TikTok accounts")
+        
+        return JsonResponse({
+            "message": f"TikTok account '{account_username}' has been completely disconnected",
+            "account_id": account_id,
+            "remaining_accounts": remaining_accounts
+        }, status=200)
+        
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+    except Exception as e:
+        print(f"❌ Error disconnecting account: {str(e)}")
+        return JsonResponse({
+            "error": "Failed to disconnect account",
+            "details": str(e)
+        }, status=500)
 
 @csrf_exempt
 @jwt_auth_required
