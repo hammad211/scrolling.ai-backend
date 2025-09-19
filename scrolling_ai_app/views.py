@@ -3,61 +3,61 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, GeneratedUGCMedia, Avatars, DefaultAvatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos, TikTokSound, UserAudio
-from django.core.files import File
-from django.core.files.base import ContentFile
-from .serializers import UserCreateSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
-from django.conf import settings
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
-from django.http import JsonResponse
-from django.http import HttpResponse
-import stripe
-from datetime import datetime, timedelta
+
+from django.forms.models import model_to_dict
+from django.utils import timezone
+from django.http import JsonResponse, HttpResponse
 from django.utils.decorators import method_decorator
 from django.utils.timezone import make_aware, now
-import json
 from django.views.decorators.csrf import csrf_exempt
 from django.db.models import Count
-import requests
-import os
-from dotenv import load_dotenv
-load_dotenv()
-import base64
-import mimetypes
-import jwt
+from django.conf import settings
+from .models import User, Subscription, Plan, GeneratedMedia, GeneratedUGCMedia, Avatars, DefaultAvatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos, TikTokSound, UserAudio
+from .helpers.create_video import add_multiline_text_to_video, download_video, encode_video, create_concat_file, concatenate_videos, remove_folders_and_files
+from .serializers import UserCreateSerializer
 from scrolling_ai_app.utils import jwt_auth_required, make_tiktok_api_request_with_retry
-from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
+from .scheduler import schedule_post, cleanup_campaign_tasks
+from .utils import get_valid_tiktok_access_token
+
+from urllib3.exceptions import SSLError, ProtocolError
+from requests.exceptions import SSLError as RequestsSSLError
+from datetime import datetime, timedelta
 from minio import Minio
 from minio.error import S3Error
 from tempfile import NamedTemporaryFile
 from io import BytesIO
-from .helpers.create_video import add_multiline_text_to_video, download_video, encode_video, create_concat_file, concatenate_videos, remove_folders_and_files, compress_video_if_large
-import shutil
-import uuid
-import traceback
 from celery import shared_task
-import re
+from dotenv import load_dotenv
+import json
+import requests
+import os
+import base64
+import mimetypes
+import jwt
+import stripe
 import openai
-from .scheduler import schedule_post, cleanup_campaign_tasks
+import shutil
 import replicate
-from django.utils import timezone
 import pytz
 import time
-from urllib3.exceptions import SSLError, ProtocolError
-from requests.exceptions import SSLError as RequestsSSLError
 import urllib3
 import subprocess
-import tempfile
-from .utils import get_valid_tiktok_access_token
 
+load_dotenv()
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
 ACCESS_KEY_HETZNER = os.getenv('ACCESS_KEY_HETZNER')
 SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
 BUCKET_HETZNER = os.getenv('BUCKET_HETZNER')
+
+minio_client = Minio(
+    ENDPOINT_HETZNER,
+    access_key=ACCESS_KEY_HETZNER,
+    secret_key=SECRET_KEY_HETZNER,
+    secure=True
+)
+
 
 def get_audio_duration(file_path):
     """
@@ -67,14 +67,14 @@ def get_audio_duration(file_path):
     try:
         # Use ffprobe to get duration
         cmd = [
-            'ffprobe', 
-            '-v', 'quiet', 
-            '-show_entries', 'format=duration', 
-            '-of', 'csv=p=0', 
+            'ffprobe',
+            '-v', 'quiet',
+            '-show_entries', 'format=duration',
+            '-of', 'csv=p=0',
             file_path
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-        
+
         if result.returncode == 0 and result.stdout.strip():
             duration = float(result.stdout.strip())
             return duration
@@ -94,7 +94,7 @@ def create_robust_minio_client():
     """
     # Disable SSL warnings for better logging
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-    
+
     client = Minio(
         ENDPOINT_HETZNER,
         access_key=ACCESS_KEY_HETZNER,
@@ -118,14 +118,14 @@ def upload_to_minio_with_retry(client, bucket_name, object_name, file_path, cont
     for attempt in range(max_retries + 1):
         try:
             print(f"Uploading to MinIO (attempt {attempt + 1}/{max_retries + 1}): {object_name}")
-            
+
             client.fput_object(
                 bucket_name=bucket_name,
                 object_name=object_name,
                 file_path=file_path,
                 content_type=content_type
             )
-            
+
             # Validate upload by checking if file exists in MinIO
             try:
                 client.stat_object(bucket_name, object_name)
@@ -136,33 +136,33 @@ def upload_to_minio_with_retry(client, bucket_name, object_name, file_path, cont
                 if attempt == max_retries:
                     raise validation_error
                 continue
-                
+
         except (S3Error, SSLError, ProtocolError, RequestsSSLError) as e:
             error_msg = f"SSL/Connection error during upload (attempt {attempt + 1}/{max_retries + 1}): {str(e)}"
             print(f"⚠️ {error_msg}")
-            
+
             if attempt == max_retries:
                 print(f"❌ Max retries reached. Upload failed permanently: {object_name}")
                 raise Exception(f"Upload failed after {max_retries + 1} attempts: {str(e)}")
-            
+
             # Exponential backoff with jitter
             delay = base_delay * (2 ** attempt) + (time.time() % 1)
             print(f"⏳ Retrying in {delay:.2f} seconds...")
             time.sleep(delay)
-            
+
         except Exception as e:
             error_msg = f"Unexpected error during upload (attempt {attempt + 1}/{max_retries + 1}): {str(e)}"
             print(f"❌ {error_msg}")
-            
+
             if attempt == max_retries:
                 print(f"❌ Max retries reached. Upload failed permanently: {object_name}")
                 raise Exception(f"Upload failed after {max_retries + 1} attempts: {str(e)}")
-            
+
             # For non-SSL errors, use shorter delay
             delay = base_delay * (1.5 ** attempt)
             print(f"⏳ Retrying in {delay:.2f} seconds...")
             time.sleep(delay)
-    
+
     return False
 
 class CreateUserView(APIView):
@@ -211,7 +211,7 @@ def get_all_plans(request):
     try:
         # Get all active products first
         products = stripe.Product.list(active=True)
-        
+
         plans = []
         for product in products['data']:
             # Get the active price for each product
@@ -229,12 +229,12 @@ def get_all_plans(request):
 
         # Sort plans by amount to ensure consistent order
         plans.sort(key=lambda x: x['amount'], reverse=True)
-        
+
         return JsonResponse({"plans": plans})
-    
+
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def create_checkout_session(request):
@@ -311,7 +311,7 @@ def stripe_webhook(request):
 
             start_date = make_aware(datetime.fromtimestamp(start_ts))
             end_date = make_aware(datetime.fromtimestamp(end_ts))
-            
+
             customer_id = session.get('customer')
             user = User.objects.get(stripe_customer_id=customer_id)
             plan = Plan.objects.get(price_id=price_id)
@@ -363,7 +363,7 @@ def stripe_webhook(request):
         except (User.DoesNotExist, stripe.error.StripeError, KeyError) as e:
             print(f"Error processing checkout.session.completed: {e}")
             return HttpResponse(status=400)
-        
+
     if event["type"] == "customer.subscription.updated":
         session = event['data']['object']
         customer_id = session.get("customer")
@@ -379,12 +379,12 @@ def stripe_webhook(request):
                 subscription = Subscription.objects.get(stripe_subscription_id=subscription_id)
             except Subscription.DoesNotExist:
                 return JsonResponse({"error": "Subscription not found"}, status=404)
-            
+
             try:
                 plan = Plan.objects.get(price_id=price_id)
             except Plan.DoesNotExist:
                 return JsonResponse({"error": "Plan not found"}, status=404)
-            
+
             subscription.stripe_price_id = plan.price_id
             subscription.plan_name = plan.name
             subscription.plan_amount = plan.amount
@@ -428,13 +428,13 @@ def get_subscriptions_by_email(request):
             subscription_of_user = Subscription.objects.get(stripe_customer_id=user.stripe_customer_id)
         except Subscription.DoesNotExist:
             return JsonResponse({"error": f"No Subscription found for user with email {user.email}"}, status=404)
-        
+
         data = model_to_dict(subscription_of_user)
         return JsonResponse({"user_plan": data}, status=200)
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def upgrade_subscription(request):
@@ -450,7 +450,7 @@ def upgrade_subscription(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         try:
             subscription = Subscription.objects.get(stripe_customer_id = user.stripe_customer_id)
         except Subscription.DoesNotExist:
@@ -508,12 +508,12 @@ class CancelSubscriptionView(APIView):
     def post(self, request, *args, **kwargs):
         data = json.loads(request.body)
         email = data.get("email")
-        
+
         try:
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         if not email:
             return Response({"error": "User ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -555,7 +555,7 @@ def generate_image(request):
         "prompt": prompt,
         "aspect_ratio": "9:16"
     }
-    
+
     client = replicate.Client(api_token=API_TOKEN)
 
     try:
@@ -570,7 +570,7 @@ def generate_image(request):
             return JsonResponse({"error": "Avatars limit exceeded, please upgrade subscription!"}, status=400)
     except Subscription.DoesNotExist:
         return JsonResponse({"error": "Subscription not found"}, status=404)
-    
+
     output_url = client.run(
         "black-forest-labs/flux-1.1-pro",
         input=files
@@ -579,19 +579,12 @@ def generate_image(request):
         image_url = output_url[0]
     else:
         image_url = output_url
-    
+
     response = requests.get(image_url)
     if response.status_code == 200:
         image_bytes = response.content
         file_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.jpg"
         object_path = f"images/{user.id}/{file_name}"
-
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
 
         found = minio_client.bucket_exists(BUCKET_HETZNER)
         if not found:
@@ -687,7 +680,7 @@ def generate_video_from_image(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         try:
             subscription = Subscription.objects.get(user_id=user.id)
             subscription_video_count = subscription.videos
@@ -695,10 +688,10 @@ def generate_video_from_image(request):
                 return JsonResponse({"error": "Videos limit exceeded, please upgrade subscription!"}, status=400)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         if not image_id:
             return JsonResponse({"error": "No image file uploaded"}, status=400)
-        
+
         try:
             media = GeneratedMedia.objects.get(id=image_id)
         except GeneratedMedia.DoesNotExist:
@@ -711,7 +704,7 @@ def generate_video_from_image(request):
             secret_key=SECRET_KEY_HETZNER,
             secure=True
         )
-            
+
         try:
             if not client.bucket_exists(BUCKET_HETZNER):
                 print(f"Bucket '{BUCKET_HETZNER}' does not exist.")
@@ -745,7 +738,7 @@ def generate_video_from_image(request):
         }
 
         payload = {
-            "promptImage": data_uri, 
+            "promptImage": data_uri,
             "seed": 4294967295,
             "model": model,
             "promptText": prompt,
@@ -878,13 +871,6 @@ def get_all_images(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
 
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
-
         objects = list(minio_client.list_objects(BUCKET_HETZNER, prefix=f"images/{user.id}/", recursive=True))
         if latest:
             objects = sorted(objects, key=lambda o: o.last_modified, reverse=True)[:7]
@@ -939,14 +925,6 @@ def get_all_videos(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
 
-        # Initialize MinIO client
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
-
         # Get generated media videos
         generated_videos = GeneratedMedia.objects.filter(user=user, file_type='video').order_by('-created_at')
         generated_video_list = []
@@ -994,14 +972,6 @@ def get_all_ugc_videos(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-
-        # Initialize MinIO client
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
 
         # Get generated media videos
         generated_videos = GeneratedUGCMedia.objects.filter(user=user, file_type='video').order_by('-created_at')
@@ -1103,29 +1073,56 @@ def delete_image_from_gallery(request, media_id):
         return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
 
     client = create_robust_minio_client()
-    
-    try:
-        related_media = GeneratedMedia.objects.filter(image_id=media_id)
 
-        for media in related_media:
-            try:
-                client.remove_object(BUCKET_HETZNER, media.file)
-            except S3Error as e:
-                return JsonResponse({"error": f"Error deleting file: {str(e)}"}, status=500)
-            media.delete()
+    try:
         media = GeneratedMedia.objects.get(id=media_id)
-        try:
-            client.remove_object(BUCKET_HETZNER, media.file)
-        except S3Error as e:
-            return JsonResponse({"error": f"Error deleting file: {str(e)}"}, status=500)
+
     except GeneratedMedia.DoesNotExist:
         return JsonResponse({"error": "Image not found"}, status=404)
 
     if media.file_type not in ['image', 'video']:
         return JsonResponse({"error": "Media is not an image or video"}, status=400)
 
+    # If this media is referenced by others via ForeignKey, unlink them
+    related_media = GeneratedMedia.objects.filter(image_id=media_id)
+
+    # Unlink related media, don't delete them
+    if related_media.exists():
+        related_media.update(image=None)
+
+    # Try removing file from MinIO
+    try:
+        client.remove_object(BUCKET_HETZNER, media.file)
+    except S3Error as e:
+        return JsonResponse({"error": f"Error deleting file from MinIO: {str(e)}"}, status=500)
+
+    # Delete the DB record
     media.delete()
-    return JsonResponse({"message": "Image/Video deleted successfully"}, status=200)
+
+    return JsonResponse({"message": "Image deleted successfully"}, status=200)
+
+@csrf_exempt
+@jwt_auth_required
+def delete_video(request, media_id):
+    media = None
+    if request.method != 'DELETE':
+        return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
+    try:
+        if media_id:
+            try:
+                media = GeneratedMedia.objects.get(id=media_id)
+            except GeneratedMedia.DoesNotExist:
+                return JsonResponse({"error": "Media ID not found"}, status=404)
+        try:
+            minio_client.remove_object(BUCKET_HETZNER, media.file)
+        except S3Error as e:
+            return JsonResponse({"error": f"Error deleting file from MinIO: {str(e)}"}, status=500)
+
+        media.delete()
+        return JsonResponse({"message": "Video deleted successfully"}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
 
 @csrf_exempt
 @jwt_auth_required
@@ -1147,7 +1144,7 @@ def get_user_videos(request):
         file_type='video',
         image_id=image_id
     ).order_by('-created_at')
-        
+
     video_list = [{
         "id": video.id,
         "url": video.video_url
@@ -1164,12 +1161,6 @@ def get_all_avatars(request):
     try:
         avatars = Avatars.objects.filter(user_id = None)
         avatar_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
         for avatar in avatars:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
@@ -1195,12 +1186,6 @@ def get_all_default_avatars(request):
     try:
         default_avatars = DefaultAvatars.objects.all().order_by('-created_at')
         avatar_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
         for avatar in default_avatars:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
@@ -1237,12 +1222,6 @@ def get_all_videos_combined(request):
             return JsonResponse({"error": "User not found"}, status=404)
 
         # Initialize MinIO client
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
 
         combined_videos = []
 
@@ -1300,7 +1279,7 @@ def get_all_videos_combined(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def get_all_avatars_by_id(request):
@@ -1321,12 +1300,6 @@ def get_all_avatars_by_id(request):
 
         avatars = Avatars.objects.filter(user=user)
         avatar_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
         for avatar in avatars:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
@@ -1341,7 +1314,7 @@ def get_all_avatars_by_id(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def get_all_ugc(request):
@@ -1366,12 +1339,7 @@ def get_all_ugc(request):
             image_id__isnull=False
         )
         avatar_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
+
         for avatar in avatars:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
@@ -1386,7 +1354,7 @@ def get_all_ugc(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def upload_avatars(request):
@@ -1464,18 +1432,13 @@ def get_all_demos_by_id(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         if latest is True:
             demos = DemoVideos.objects.filter(user=user).order_by('-created_at')[:6]
         else:
             demos = DemoVideos.objects.filter(user=user).order_by('-created_at')
         demos_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
+
         for demo in demos:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, demo.file)
@@ -1490,7 +1453,7 @@ def get_all_demos_by_id(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def upload_demos(request):
@@ -1503,7 +1466,7 @@ def upload_demos(request):
     mime_type, _ = mimetypes.guess_type(file.name)
     if not mime_type or not mime_type.startswith('video'):
         return JsonResponse({"error": "Only video files are allowed"}, status=400)
-    
+
     if email:
         try:
             user = User.objects.get(email=email)
@@ -1568,18 +1531,13 @@ def get_all_uploaded_videos_by_id(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         if latest is True:
             uploaded_videos = UploadedVideos.objects.filter(user=user).order_by('-created_at')[:6]
         else:
             uploaded_videos = UploadedVideos.objects.filter(user=user).order_by('-created_at')
         uploaded_videos_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
+
         for uploaded_video in uploaded_videos:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, uploaded_video.file)
@@ -1594,7 +1552,7 @@ def get_all_uploaded_videos_by_id(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def upload_uploaded_videos(request):
@@ -1607,7 +1565,7 @@ def upload_uploaded_videos(request):
     mime_type, _ = mimetypes.guess_type(file.name)
     if not mime_type or not mime_type.startswith('video'):
         return JsonResponse({"error": "Only video files are allowed"}, status=400)
-    
+
     if email:
         try:
             user = User.objects.get(email=email)
@@ -1662,10 +1620,10 @@ def delete_uploaded_video(request, uploaded_video_id):
 
     data = json.loads(request.body)
     email = data.get('email')
-    
+
     if not email:
         return JsonResponse({"error": "Email not found"}, status=400)
-    
+
     try:
         user = User.objects.get(email=email)
     except User.DoesNotExist:
@@ -1683,7 +1641,7 @@ def delete_uploaded_video(request, uploaded_video_id):
         secret_key=SECRET_KEY_HETZNER,
         secure=True
     )
-    
+
     try:
         client.remove_object(BUCKET_HETZNER, uploaded_video.file)
     except S3Error as e:
@@ -1691,7 +1649,7 @@ def delete_uploaded_video(request, uploaded_video_id):
 
     # Delete database record
     uploaded_video.delete()
-    
+
     return JsonResponse({"message": "Uploaded video deleted successfully"}, status=200)
 
 
@@ -1703,7 +1661,7 @@ def upload_tiktok_sound(request):
 
     # Get the authenticated user from the request
     user = request.user
-    
+
     name = request.POST.get("name")
     audio_file = request.FILES.get("audio_file")
     image_file = request.FILES.get("image_file")
@@ -1809,20 +1767,20 @@ def get_tiktok_sounds(request):
     try:
         # Get user from JWT token
         user = request.user
-        
+
         # Get all sounds (global/default sounds available to all users)
         sounds = TikTokSound.objects.all().order_by('-created_at')
-        
+
         # Create MinIO client for presigned URLs
         client = create_robust_minio_client()
-        
+
         # Prepare response data
         sounds_data = []
         for sound in sounds:
             # Generate presigned URLs for audio and image files
             audio_url = client.presigned_get_object(BUCKET_HETZNER, sound.audio_file)
             image_url = client.presigned_get_object(BUCKET_HETZNER, sound.image)
-            
+
             sounds_data.append({
                 "id": sound.id,
                 "name": sound.name,
@@ -1833,13 +1791,13 @@ def get_tiktok_sounds(request):
                 "created_at": sound.created_at.isoformat(),
                 "updated_at": sound.updated_at.isoformat()
             })
-        
+
         return JsonResponse({
             "message": "TikTok sounds retrieved successfully",
             "sounds": sounds_data,
             "count": len(sounds_data)
         }, status=200)
-        
+
     except Exception as e:
         return JsonResponse({
             "error": f"Error retrieving TikTok sounds: {str(e)}"
@@ -1855,30 +1813,30 @@ def get_tiktok_sound_image(request, sound_id, filename):
         # This handles cases where the frontend uses wrong sound_id
         sounds = TikTokSound.objects.all()
         sound = None
-        
+
         for s in sounds:
             stored_filename = s.image.split('/')[-1]
             if stored_filename == filename:
                 sound = s
                 break
-        
+
         if not sound:
             return JsonResponse({"error": "Image not found"}, status=404)
-        
+
         # Debug logging
         print(f"Requested filename: {filename}")
         print(f"Found Sound ID: {sound.id}, Name: {sound.name}")
-        
+
         # Create MinIO client
         client = create_robust_minio_client()
-        
+
         # Generate presigned URL for the image
         presigned_url = client.presigned_get_object(BUCKET_HETZNER, sound.image)
-        
+
         # Redirect to the presigned URL
         from django.http import HttpResponseRedirect
         return HttpResponseRedirect(presigned_url)
-        
+
     except Exception as e:
         return JsonResponse({"error": f"Error serving image: {str(e)}"}, status=500)
 
@@ -1892,30 +1850,30 @@ def get_tiktok_sound_audio(request, sound_id, filename):
         # This handles cases where the frontend uses wrong sound_id
         sounds = TikTokSound.objects.all()
         sound = None
-        
+
         for s in sounds:
             stored_filename = s.audio_file.split('/')[-1]
             if stored_filename == filename:
                 sound = s
                 break
-        
+
         if not sound:
             return JsonResponse({"error": "Audio not found"}, status=404)
-        
+
         # Debug logging
         print(f"Requested audio filename: {filename}")
         print(f"Found Sound ID: {sound.id}, Name: {sound.name}")
-        
+
         # Create MinIO client
         client = create_robust_minio_client()
-        
+
         # Generate presigned URL for the audio file
         presigned_url = client.presigned_get_object(BUCKET_HETZNER, sound.audio_file)
-        
+
         # Redirect to the presigned URL
         from django.http import HttpResponseRedirect
         return HttpResponseRedirect(presigned_url)
-        
+
     except Exception as e:
         return JsonResponse({"error": f"Error serving audio: {str(e)}"}, status=500)
 
@@ -1957,7 +1915,7 @@ def upload_user_audio(request):
 
     # Create timestamped filename to avoid conflicts
     audio_timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{audio_file.name}"
-    
+
     # Store the complete path in the database (this is the key difference from TikTokSounds)
     audio_object_name = f"user_audio/{user.id}/{audio_timestamped_name}"
 
@@ -2021,19 +1979,19 @@ def get_user_audio_files(request):
     try:
         # Get user from JWT token
         user = request.user
-        
+
         # Get all audio files for the user
         audio_files = UserAudio.objects.filter(user=user).order_by('-created_at')
-        
+
         # Create MinIO client for presigned URLs
         client = create_robust_minio_client()
-        
+
         # Prepare response data
         audio_data = []
         for audio in audio_files:
             # Generate presigned URL for audio file
             audio_url = client.presigned_get_object(BUCKET_HETZNER, audio.audio_file)
-            
+
             audio_data.append({
                 "id": audio.id,
                 "name": audio.name,
@@ -2044,13 +2002,13 @@ def get_user_audio_files(request):
                 "created_at": audio.created_at.isoformat(),
                 "updated_at": audio.updated_at.isoformat()
             })
-        
+
         return JsonResponse({
             "message": "User audio files retrieved successfully",
             "audio_files": audio_data,
             "count": len(audio_data)
         }, status=200)
-        
+
     except Exception as e:
         return JsonResponse({
             "error": f"Error retrieving user audio files: {str(e)}"
@@ -2068,28 +2026,28 @@ def update_user_audio(request, audio_id):
     try:
         # Get user from JWT token
         user = request.user
-        
+
         # Get the audio file and verify ownership
         try:
             audio = UserAudio.objects.get(id=audio_id, user=user)
         except UserAudio.DoesNotExist:
             return JsonResponse({"error": "Audio file not found"}, status=404)
-        
+
         # Parse request data
         try:
             data = json.loads(request.body)
         except json.JSONDecodeError:
             return JsonResponse({"error": "Invalid JSON format"}, status=400)
-        
+
         # Get the new name
         new_name = data.get("name")
         if not new_name:
             return JsonResponse({"error": "Name is required"}, status=400)
-        
+
         # Update the audio file name
         audio.name = new_name
         audio.save()
-        
+
         return JsonResponse({
             "message": "Audio file updated successfully",
             "audio_id": audio.id,
@@ -2100,7 +2058,7 @@ def update_user_audio(request, audio_id):
             "created_at": audio.created_at.isoformat(),
             "updated_at": audio.updated_at.isoformat()
         }, status=200)
-        
+
     except Exception as e:
         return JsonResponse({
             "error": f"Error updating audio file: {str(e)}"
@@ -2118,19 +2076,19 @@ def delete_user_audio(request, audio_id):
     try:
         # Get user from JWT token
         user = request.user
-        
+
         # Get the audio file and verify ownership
         try:
             audio = UserAudio.objects.get(id=audio_id, user=user)
         except UserAudio.DoesNotExist:
             return JsonResponse({"error": "Audio file not found"}, status=404)
-        
+
         # Store the file path before deletion for cleanup
         audio_file_path = audio.audio_file
-        
+
         # Delete from database
         audio.delete()
-        
+
         # Clean up the file from MinIO storage
         try:
             client = create_robust_minio_client()
@@ -2138,12 +2096,12 @@ def delete_user_audio(request, audio_id):
         except Exception as e:
             # Log the error but don't fail the request since the database record is already deleted
             print(f"Warning: Failed to delete file from MinIO: {str(e)}")
-        
+
         return JsonResponse({
             "message": "Audio file deleted successfully",
             "deleted_audio_id": audio_id
         }, status=200)
-        
+
     except Exception as e:
         return JsonResponse({
             "error": f"Error deleting audio file: {str(e)}"
@@ -2159,30 +2117,30 @@ def get_user_audio_file(request, user_id, filename):
         # This handles cases where the frontend uses wrong user_id
         audio_files = UserAudio.objects.all()
         audio = None
-        
+
         for a in audio_files:
             stored_filename = a.audio_file.split('/')[-1]
             if stored_filename == filename:
                 audio = a
                 break
-        
+
         if not audio:
             return JsonResponse({"error": "Audio file not found"}, status=404)
-        
+
         # Debug logging
         print(f"Requested audio filename: {filename}")
         print(f"Found Audio ID: {audio.id}, Name: {audio.name}")
-        
+
         # Create MinIO client
         client = create_robust_minio_client()
-        
+
         # Generate presigned URL for the audio file
         presigned_url = client.presigned_get_object(BUCKET_HETZNER, audio.audio_file)
-        
+
         # Redirect to the presigned URL
         from django.http import HttpResponseRedirect
         return HttpResponseRedirect(presigned_url)
-        
+
     except Exception as e:
         return JsonResponse({"error": f"Error serving audio file: {str(e)}"}, status=500)
 
@@ -2226,7 +2184,7 @@ def check_video_status(request, task_id):
             })
         except GeneratedUGCMedia.DoesNotExist:
             return JsonResponse({"error": "Media not found"}, status=404)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def check_campaign_video_status(request, task_id):
@@ -2365,7 +2323,7 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
         # Add audio to the final video if specified
         audio_path = None
         print(f"🎵 Audio Selection Logic - sound_id: {sound_id}, user_audio_id: {user_audio_id}")
-        
+
         if sound_id:
             try:
                 # Get TikTok sound
@@ -2445,7 +2403,7 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
 def create_ad_video(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
-    
+
     data = json.loads(request.body)
     email = data.get("email")
     hook = data.get("hook")
@@ -2469,13 +2427,9 @@ def create_ad_video(request):
             return JsonResponse({"error": "Videos limit exceeded, please upgrade subscription!"}, status=400)
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
-    
+
     if not avatar_url and not demo_url:
         return JsonResponse({"error": "Provide at least demo video or avatar video"}, status=400)
-
-    # Check for existing pending tasks and handle stuck tasks
-    from django.utils import timezone
-    from datetime import timedelta
     
     # Define timeout for stuck tasks (30 minutes)
     timeout_threshold = timezone.now() - timedelta(minutes=30)

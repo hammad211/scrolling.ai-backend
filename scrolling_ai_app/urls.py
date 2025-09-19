@@ -23,6 +23,7 @@ urlpatterns = [
     path('api/get-video-from-id/', views.get_video_from_id, name='get-video-from-id'),
     path('api/upload-files/', views.upload_files, name='upload files'),
     path("api/gallery/delete/<int:media_id>/", views.delete_image_from_gallery, name="delete_image_from_gallery"),
+    path('api/delete_video/<int:media_id>/', views.delete_video, name='delete-video'),
     path("api/get-videos-by-image/", views.get_user_videos, name="get_video_by_image"),
     path('api/get-all-avatars/', views.get_all_avatars, name='get-all-avatars'),
     path('api/get-all-default-avatars/', views.get_all_default_avatars, name='get-all-default-avatars'),

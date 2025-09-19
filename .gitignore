@@ -5,6 +5,7 @@ media/
 *.pyc
 *.pyo
 *.pyd
+.idea/
 __pycache__/
 */__pycache__/
 django_app.log
