@@ -4041,6 +4041,7 @@ def post_ugc_video(request):
     caption = data.get('caption')
     ugc_video_id = data.get('ugc_video_id')
     selected_account_id = data.get('selected_account_id', None)
+    api_type = data.get('type')
     
     print(f"POST UGC Video - Parsed data:")
     print(f"  Email: {email}")
@@ -4209,25 +4210,39 @@ def post_ugc_video(request):
     video_size = os.path.getsize(local_video_path)
     chunk_size = video_size
     total_chunk_count = 1
-
-    # TikTok publish init with automatic token refresh
-    url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
-    payload = {
-        "post_info": {
-            "title": caption if caption else "#video",
-            "privacy_level": "SELF_ONLY",
-            "disable_duet": False,
-            "disable_comment": True,
-            "disable_stitch": False,
-            "video_cover_timestamp_ms": 1000
-        },
-        "source_info": {
-            "source": "FILE_UPLOAD",
-            "video_size": video_size,
-            "chunk_size": chunk_size,
-            "total_chunk_count": total_chunk_count
+  
+    if api_type:  # if it's True than direct post    
+        # TikTok publish init with automatic token refresh
+        url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+        payload = {
+            "post_info": {
+                "title": caption if caption else "#video",
+                "privacy_level": "SELF_ONLY",
+                "disable_duet": False,
+                "disable_comment": True,
+                "disable_stitch": False,
+                "video_cover_timestamp_ms": 1000
+            },
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": video_size,
+                "chunk_size": chunk_size,
+                "total_chunk_count": total_chunk_count
+            }
         }
-    }
+
+    else:
+        # TikTok publish init with automatic token refresh
+        print("api_type inside draft", api_type)
+        url = "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/"
+        payload = {
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": video_size,
+                "chunk_size": chunk_size,
+                "total_chunk_count": total_chunk_count
+            }
+        }
 
     # Make TikTok API request with automatic token refresh
     success, init_response, error = make_tiktok_api_request_with_retry(
