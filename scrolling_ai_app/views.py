@@ -2967,7 +2967,7 @@ def create_campaign(request):
     demo_video_ids = data.get('demoVideoIds', [])
     uploaded_video_ids = data.get('uploadedVideoIds', [])
     default_avatar_ids = data.get('defaultAvatarIds', [])
-
+    api_type = data.get('api_type')
     if not email:
         return JsonResponse({"error": "Email not provided"}, status=400)
     
@@ -3100,7 +3100,8 @@ def create_campaign(request):
         description=data.get("description", ""),
         status="PENDING",
         selected_tiktok_account=selected_tiktok_account,
-        needs_fresh_video=True  # New campaigns need fresh video generation
+        needs_fresh_video=True,  # New campaigns need fresh video generation
+        api_type = api_type
     )
     
     # Add video arrays to the campaign
@@ -3128,6 +3129,7 @@ def create_campaign(request):
         )
         campaign.task_id = task.id
         campaign.save()
+        
     except Exception as e:
         # If task creation fails, delete the campaign and return error
         campaign.delete()
@@ -3744,7 +3746,7 @@ def post_video(request):
     video_id = data.get('video_id', None)
     video_url = data.get('video_url', None)
     selected_account_id = data.get('selected_account_id', None)
-    
+    api_type = data.get('api_type')
     if not email:
         if user_id:
             try:
@@ -3838,24 +3840,37 @@ def post_video(request):
 
     # TikTok publish init with automatic token refresh
     from .utils import make_tiktok_api_request_with_retry
-    
-    url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
-    payload = {
-        "post_info": {
-            "title": caption if caption else "#testing",
-            "privacy_level": "SELF_ONLY",
-            "disable_duet": False,
-            "disable_comment": True,
-            "disable_stitch": False,
-            "video_cover_timestamp_ms": 1000
-        },
-        "source_info": {
-            "source": "FILE_UPLOAD",
-            "video_size": video_size,
-            "chunk_size": chunk_size,
-            "total_chunk_count": total_chunk_count
+    if api_type:
+        print("api_type inside direct", api_type)
+        url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+        payload = {
+            "post_info": {
+                "title": caption if caption else "#testing",
+                "privacy_level": "SELF_ONLY",
+                "disable_duet": False,
+                "disable_comment": True,
+                "disable_stitch": False,
+                "video_cover_timestamp_ms": 1000
+            },
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": video_size,
+                "chunk_size": chunk_size,
+                "total_chunk_count": total_chunk_count
+            }
         }
-    }
+    else:
+        print("api_type inside draft", api_type)
+        url = "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/"
+        payload = {
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": video_size,
+                "chunk_size": chunk_size,
+                "total_chunk_count": total_chunk_count
+            }
+        }
+
 
     # Make TikTok API request with automatic token refresh
     success, init_response, error = make_tiktok_api_request_with_retry(

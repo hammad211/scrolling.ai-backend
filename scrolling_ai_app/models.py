@@ -215,6 +215,9 @@ class Campaigns(models.Model):
     # Flag to indicate if campaign needs fresh video generation
     needs_fresh_video = models.BooleanField(default=True, help_text="Indicates if campaign needs fresh video generation for next post")
     
+    # api type direct or draft
+    api_type = models.BooleanField(default=True, help_text="Indicates if campaign post tiktok immediately or in draft")
+
     task_id = models.CharField(max_length=100, blank=True, null=True)
     file = models.TextField()
     selected_tiktok_account = models.ForeignKey(
