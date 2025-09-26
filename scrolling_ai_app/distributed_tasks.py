@@ -587,7 +587,8 @@ def post_campaign_video_task(self, campaign_id, queue=None):
             'user_id': campaign.user_id,
             'video_url': campaign.file,
             'caption': campaign.description,
-            'selected_account_id': account.id
+            'selected_account_id': account.id,
+            'api_type': campaign.api_type
         }
         
         # Post to TikTok

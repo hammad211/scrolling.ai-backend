@@ -31,7 +31,8 @@ def post_video(campaign_id):
             'video_url': campaign.file,
             'next_video_interval': campaign.next_video_interval,
             'caption': campaign.description,
-            'selected_account_id': selected_account_id
+            'selected_account_id': selected_account_id,
+            'api_type': campaign.api_type
         }
         
         url = f"{settings.SERVER_URL}/api/post-video/"
@@ -296,7 +297,9 @@ def post_video_task():
             'video_url': video_url,
             'next_video_interval': campaign.next_video_interval,
             'caption': campaign.description,
-            'selected_account_id': selected_account_id
+            'selected_account_id': selected_account_id,
+            'api_type': campaign.api_type
+
         }
         try:
             print(f"Sending POST for campaign {campaign.id} at {current_time}")
