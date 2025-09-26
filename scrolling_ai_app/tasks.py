@@ -157,7 +157,7 @@ def post_video(campaign_id):
             'video_url': video_url,
             'next_video_interval': campaign.next_video_interval,
             'caption': campaign.description,
-            'selected_account_id': selected_account_id
+            'selected_account_id': selected_account_id,
             'api_type': campaign.api_type
         }
         
