@@ -2903,7 +2903,8 @@ def get_all_campaigns(request):
             'created_at': campaign.created_at,
             'product_id': campaign.product_id,
             'user_id': campaign.user_id,
-            'selected_tiktok_account': None
+            'selected_tiktok_account': None,
+            'api_type':campaign.api_type
         }
         
         # Add selected TikTok account information
