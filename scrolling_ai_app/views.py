@@ -3256,6 +3256,9 @@ def update_campaign(request, campaign_id):
     if 'account' in data:
         campaign.account = data['account']
 
+    if 'api_type' in data:
+        campaign.api_type = data['api_type']
+
     if 'selected_tiktok_account_id' in data:
         selected_tiktok_account_id = data['selected_tiktok_account_id']
         if selected_tiktok_account_id:
