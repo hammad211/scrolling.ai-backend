@@ -43,6 +43,12 @@ import pytz
 import time
 import urllib3
 import subprocess
+import smtplib
+from email.mime.text import MIMEText
+from jwt import ExpiredSignatureError, InvalidTokenError
+import hashlib
+import re
+import hmac
 
 load_dotenv()
 stripe.api_key = settings.STRIPE_SECRET_KEY
@@ -50,6 +56,10 @@ ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
 ACCESS_KEY_HETZNER = os.getenv('ACCESS_KEY_HETZNER')
 SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
 BUCKET_HETZNER = os.getenv('BUCKET_HETZNER')
+MAIL = os.getenv('MAIL')
+MAIL_PASSWORD = os.getenv('MAIL_PASSWORD')
+MAIL_PORT = os.getenv('MAIL_PORT')
+FRONTEND_URL = os.getenv('FRONTEND_URL')
 
 minio_client = Minio(
     ENDPOINT_HETZNER,
@@ -5664,3 +5674,134 @@ def refresh_tiktok_token(request):
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     except Exception as e:
         return JsonResponse({"error": f"Unexpected error: {str(e)}"}, status=500)
+
+@csrf_exempt
+def send_magic_link(request):
+    data = json.loads(request.body)
+    email = data.get("email")
+
+    if not email:
+        return JsonResponse({"error": "Email is required"}, status=400)
+
+    payload = {"email": email, "iat": 0}
+    token = jwt.encode(payload, settings.SECRET_KEY, algorithm="HS256")
+
+    encrypted_token = deterministic_encrypt(token)
+
+    magic_link = f"{FRONTEND_URL}magic-login?token={encrypted_token}&email={email}"
+
+    # Send email
+    message = f"""
+    <h3>Login to Your Account</h3>
+    <p>Click below link to log in securely:</p>
+    <a href="{magic_link}">{magic_link}</a>
+    """
+    msg = MIMEText(message, "html")
+    msg["Subject"] = "Your Magic Login Link"
+    msg["From"] = MAIL
+    msg["To"] = email
+
+    try:
+        with smtplib.SMTP("smtp.gmail.com", MAIL_PORT) as server:
+            server.starttls()
+            server.login(MAIL, MAIL_PASSWORD)
+            server.send_message(msg)
+
+        return JsonResponse({"message": "Magic link sent successfully!"})
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+@csrf_exempt
+def verify_magic_link_token(request):
+    if request.method != "POST":
+        return JsonResponse({"error": "Only POST allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+        enc_token = data.get("token")
+
+        if not email or not enc_token:
+            return JsonResponse({"error": "Email and token are required"}, status=400)
+
+        try:
+            token = deterministic_decrypt(enc_token)
+            decoded = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
+        except ValueError:
+            return JsonResponse({"error": "Invalid or tampered token"}, status=400)
+        except (ExpiredSignatureError, InvalidTokenError):
+            return JsonResponse({"error": "Invalid JWT"}, status=400)
+
+        if decoded.get("email") != email:
+            return JsonResponse({"error": "Token/email mismatch"}, status=400)
+
+        # Extract user name from email
+        first_name, last_name = extract_name_from_email(email)
+
+        user, created = User.objects.get_or_create(
+            email=email,
+            defaults={"first_name": first_name, "last_name": last_name},
+        )
+
+        # Issue normal app tokens (1-hour expiry)
+        refresh = RefreshToken.for_user(user)
+        payload = {
+            "user_id": user.id,
+            "email": user.email,
+            "exp": datetime.utcnow() + timedelta(days=1),
+            "iat": datetime.utcnow(),
+        }
+        access_token = jwt.encode(payload, settings.SECRET_KEY, algorithm="HS256")
+        user.token = access_token
+        user.save()
+
+        return JsonResponse({
+            "success": True,
+            "message": "User authenticated via magic link",
+            "email": user.email,
+            "token": access_token,
+            "refresh": str(refresh),
+        }, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+    
+def extract_name_from_email(email):
+    local_part = email.split('@')[0]
+
+    cleaned = re.sub(r'[._-]+', ' ', local_part)
+
+    cleaned = re.sub(r'\d+', '', cleaned)
+
+    parts = cleaned.strip().split()
+
+    parts = [p.capitalize() for p in parts if p]
+
+    first_name = parts[0] if parts else ''
+    last_name = parts[1] if len(parts) > 1 else ''
+
+    return first_name, last_name
+
+def deterministic_encrypt(token: str) -> str:
+    """Generate a deterministic HMAC signature for the token."""
+    signature = hmac.new(
+        settings.SECRET_KEY.encode(),
+        token.encode(),
+        hashlib.sha256
+    ).hexdigest()
+    combined = f"{token}:{signature}"
+    return base64.urlsafe_b64encode(combined.encode()).decode()
+
+def deterministic_decrypt(encoded: str) -> str:
+    """Decode and verify deterministic HMAC token"""
+    decoded = base64.urlsafe_b64decode(encoded.encode()).decode()
+    token, signature = decoded.split(":")
+    valid_sig = hmac.new(
+        settings.SECRET_KEY.encode(),
+        token.encode(),
+        hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(valid_sig, signature):
+        raise ValueError("Invalid token signature")
+    return token

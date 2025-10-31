@@ -83,4 +83,7 @@ urlpatterns = [
     path('api/update-selected-account/', views.update_selected_account, name='update_selected_account'),
     path('api/disconnect-account/', views.disconnect_account, name='disconnect_account'),
     path('api/refresh-tiktok-token/', views.refresh_tiktok_token, name='refresh_tiktok_token'),
+    path('api/send-magic-link/', views.send_magic_link, name='send_magic_link'),
+    path('api/verify-magic-link/', views.verify_magic_link_token, name='verify_magic_link_token'),
+
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
