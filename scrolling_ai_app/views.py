@@ -3,61 +3,71 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-from django.forms.models import model_to_dict
-from .models import User, Subscription, Plan, GeneratedMedia, GeneratedUGCMedia, Avatars, DefaultAvatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos, TikTokSound, UserAudio
-from django.core.files import File
-from django.core.files.base import ContentFile
-from .serializers import UserCreateSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
-from django.conf import settings
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
-from django.http import JsonResponse
-from django.http import HttpResponse
-import stripe
-from datetime import datetime, timedelta
+
+from django.forms.models import model_to_dict
+from django.utils import timezone
+from django.http import JsonResponse, HttpResponse
 from django.utils.decorators import method_decorator
 from django.utils.timezone import make_aware, now
-import json
 from django.views.decorators.csrf import csrf_exempt
 from django.db.models import Count
-import requests
-import os
-from dotenv import load_dotenv
-load_dotenv()
-import base64
-import mimetypes
-import jwt
+from django.conf import settings
+from .models import User, Subscription, Plan, GeneratedMedia, GeneratedUGCMedia, Avatars, DefaultAvatars, DemoVideos, Products, ProductHooks, Campaigns, UserTikTokAccounts, TikTokUploadHistory, UploadedVideos, TikTokSound, UserAudio
+from .helpers.create_video import add_multiline_text_to_video, download_video, encode_video, create_concat_file, concatenate_videos, remove_folders_and_files
+from .serializers import UserCreateSerializer
 from scrolling_ai_app.utils import jwt_auth_required, make_tiktok_api_request_with_retry
-from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
+from .scheduler import schedule_post, cleanup_campaign_tasks
+from .utils import get_valid_tiktok_access_token
+
+from urllib3.exceptions import SSLError, ProtocolError
+from requests.exceptions import SSLError as RequestsSSLError
+from datetime import datetime, timedelta
 from minio import Minio
 from minio.error import S3Error
 from tempfile import NamedTemporaryFile
 from io import BytesIO
-from .helpers.create_video import add_multiline_text_to_video, download_video, encode_video, create_concat_file, concatenate_videos, remove_folders_and_files, compress_video_if_large
-import shutil
-import uuid
-import traceback
 from celery import shared_task
-import re
+from dotenv import load_dotenv
+import json
+import requests
+import os
+import base64
+import mimetypes
+import jwt
+import stripe
 import openai
-from .scheduler import schedule_post, cleanup_campaign_tasks
+import shutil
 import replicate
-from django.utils import timezone
 import pytz
 import time
-from urllib3.exceptions import SSLError, ProtocolError
-from requests.exceptions import SSLError as RequestsSSLError
 import urllib3
 import subprocess
-import tempfile
-from .utils import get_valid_tiktok_access_token
+import smtplib
+from email.mime.text import MIMEText
+from jwt import ExpiredSignatureError, InvalidTokenError
+import hashlib
+import re
+import hmac
 
+load_dotenv()
 stripe.api_key = settings.STRIPE_SECRET_KEY
 ENDPOINT_HETZNER = os.getenv('ENDPOINT_HETZNER')
 ACCESS_KEY_HETZNER = os.getenv('ACCESS_KEY_HETZNER')
 SECRET_KEY_HETZNER = os.getenv('SECRET_KEY_HETZNER')
 BUCKET_HETZNER = os.getenv('BUCKET_HETZNER')
+MAIL = os.getenv('MAIL')
+MAIL_PASSWORD = os.getenv('MAIL_PASSWORD')
+MAIL_PORT = os.getenv('MAIL_PORT')
+FRONTEND_URL = os.getenv('FRONTEND_URL')
+
+minio_client = Minio(
+    ENDPOINT_HETZNER,
+    access_key=ACCESS_KEY_HETZNER,
+    secret_key=SECRET_KEY_HETZNER,
+    secure=True
+)
+
 
 def get_audio_duration(file_path):
     """
@@ -67,14 +77,14 @@ def get_audio_duration(file_path):
     try:
         # Use ffprobe to get duration
         cmd = [
-            'ffprobe', 
-            '-v', 'quiet', 
-            '-show_entries', 'format=duration', 
-            '-of', 'csv=p=0', 
+            'ffprobe',
+            '-v', 'quiet',
+            '-show_entries', 'format=duration',
+            '-of', 'csv=p=0',
             file_path
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-        
+
         if result.returncode == 0 and result.stdout.strip():
             duration = float(result.stdout.strip())
             return duration
@@ -94,7 +104,7 @@ def create_robust_minio_client():
     """
     # Disable SSL warnings for better logging
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-    
+
     client = Minio(
         ENDPOINT_HETZNER,
         access_key=ACCESS_KEY_HETZNER,
@@ -118,14 +128,14 @@ def upload_to_minio_with_retry(client, bucket_name, object_name, file_path, cont
     for attempt in range(max_retries + 1):
         try:
             print(f"Uploading to MinIO (attempt {attempt + 1}/{max_retries + 1}): {object_name}")
-            
+
             client.fput_object(
                 bucket_name=bucket_name,
                 object_name=object_name,
                 file_path=file_path,
                 content_type=content_type
             )
-            
+
             # Validate upload by checking if file exists in MinIO
             try:
                 client.stat_object(bucket_name, object_name)
@@ -136,33 +146,33 @@ def upload_to_minio_with_retry(client, bucket_name, object_name, file_path, cont
                 if attempt == max_retries:
                     raise validation_error
                 continue
-                
+
         except (S3Error, SSLError, ProtocolError, RequestsSSLError) as e:
             error_msg = f"SSL/Connection error during upload (attempt {attempt + 1}/{max_retries + 1}): {str(e)}"
             print(f"⚠️ {error_msg}")
-            
+
             if attempt == max_retries:
                 print(f"❌ Max retries reached. Upload failed permanently: {object_name}")
                 raise Exception(f"Upload failed after {max_retries + 1} attempts: {str(e)}")
-            
+
             # Exponential backoff with jitter
             delay = base_delay * (2 ** attempt) + (time.time() % 1)
             print(f"⏳ Retrying in {delay:.2f} seconds...")
             time.sleep(delay)
-            
+
         except Exception as e:
             error_msg = f"Unexpected error during upload (attempt {attempt + 1}/{max_retries + 1}): {str(e)}"
             print(f"❌ {error_msg}")
-            
+
             if attempt == max_retries:
                 print(f"❌ Max retries reached. Upload failed permanently: {object_name}")
                 raise Exception(f"Upload failed after {max_retries + 1} attempts: {str(e)}")
-            
+
             # For non-SSL errors, use shorter delay
             delay = base_delay * (1.5 ** attempt)
             print(f"⏳ Retrying in {delay:.2f} seconds...")
             time.sleep(delay)
-    
+
     return False
 
 class CreateUserView(APIView):
@@ -211,7 +221,7 @@ def get_all_plans(request):
     try:
         # Get all active products first
         products = stripe.Product.list(active=True)
-        
+
         plans = []
         for product in products['data']:
             # Get the active price for each product
@@ -229,12 +239,12 @@ def get_all_plans(request):
 
         # Sort plans by amount to ensure consistent order
         plans.sort(key=lambda x: x['amount'], reverse=True)
-        
+
         return JsonResponse({"plans": plans})
-    
+
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def create_checkout_session(request):
@@ -311,7 +321,7 @@ def stripe_webhook(request):
 
             start_date = make_aware(datetime.fromtimestamp(start_ts))
             end_date = make_aware(datetime.fromtimestamp(end_ts))
-            
+
             customer_id = session.get('customer')
             user = User.objects.get(stripe_customer_id=customer_id)
             plan = Plan.objects.get(price_id=price_id)
@@ -363,7 +373,7 @@ def stripe_webhook(request):
         except (User.DoesNotExist, stripe.error.StripeError, KeyError) as e:
             print(f"Error processing checkout.session.completed: {e}")
             return HttpResponse(status=400)
-        
+
     if event["type"] == "customer.subscription.updated":
         session = event['data']['object']
         customer_id = session.get("customer")
@@ -379,12 +389,12 @@ def stripe_webhook(request):
                 subscription = Subscription.objects.get(stripe_subscription_id=subscription_id)
             except Subscription.DoesNotExist:
                 return JsonResponse({"error": "Subscription not found"}, status=404)
-            
+
             try:
                 plan = Plan.objects.get(price_id=price_id)
             except Plan.DoesNotExist:
                 return JsonResponse({"error": "Plan not found"}, status=404)
-            
+
             subscription.stripe_price_id = plan.price_id
             subscription.plan_name = plan.name
             subscription.plan_amount = plan.amount
@@ -428,13 +438,13 @@ def get_subscriptions_by_email(request):
             subscription_of_user = Subscription.objects.get(stripe_customer_id=user.stripe_customer_id)
         except Subscription.DoesNotExist:
             return JsonResponse({"error": f"No Subscription found for user with email {user.email}"}, status=404)
-        
+
         data = model_to_dict(subscription_of_user)
         return JsonResponse({"user_plan": data}, status=200)
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def upgrade_subscription(request):
@@ -450,7 +460,7 @@ def upgrade_subscription(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         try:
             subscription = Subscription.objects.get(stripe_customer_id = user.stripe_customer_id)
         except Subscription.DoesNotExist:
@@ -508,12 +518,12 @@ class CancelSubscriptionView(APIView):
     def post(self, request, *args, **kwargs):
         data = json.loads(request.body)
         email = data.get("email")
-        
+
         try:
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         if not email:
             return Response({"error": "User ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -555,7 +565,7 @@ def generate_image(request):
         "prompt": prompt,
         "aspect_ratio": "9:16"
     }
-    
+
     client = replicate.Client(api_token=API_TOKEN)
 
     try:
@@ -570,7 +580,7 @@ def generate_image(request):
             return JsonResponse({"error": "Avatars limit exceeded, please upgrade subscription!"}, status=400)
     except Subscription.DoesNotExist:
         return JsonResponse({"error": "Subscription not found"}, status=404)
-    
+
     output_url = client.run(
         "black-forest-labs/flux-1.1-pro",
         input=files
@@ -579,19 +589,12 @@ def generate_image(request):
         image_url = output_url[0]
     else:
         image_url = output_url
-    
+
     response = requests.get(image_url)
     if response.status_code == 200:
         image_bytes = response.content
         file_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}.jpg"
         object_path = f"images/{user.id}/{file_name}"
-
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
 
         found = minio_client.bucket_exists(BUCKET_HETZNER)
         if not found:
@@ -687,7 +690,7 @@ def generate_video_from_image(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         try:
             subscription = Subscription.objects.get(user_id=user.id)
             subscription_video_count = subscription.videos
@@ -695,10 +698,10 @@ def generate_video_from_image(request):
                 return JsonResponse({"error": "Videos limit exceeded, please upgrade subscription!"}, status=400)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         if not image_id:
             return JsonResponse({"error": "No image file uploaded"}, status=400)
-        
+
         try:
             media = GeneratedMedia.objects.get(id=image_id)
         except GeneratedMedia.DoesNotExist:
@@ -711,7 +714,7 @@ def generate_video_from_image(request):
             secret_key=SECRET_KEY_HETZNER,
             secure=True
         )
-            
+
         try:
             if not client.bucket_exists(BUCKET_HETZNER):
                 print(f"Bucket '{BUCKET_HETZNER}' does not exist.")
@@ -745,7 +748,7 @@ def generate_video_from_image(request):
         }
 
         payload = {
-            "promptImage": data_uri, 
+            "promptImage": data_uri,
             "seed": 4294967295,
             "model": model,
             "promptText": prompt,
@@ -878,13 +881,6 @@ def get_all_images(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
 
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
-
         objects = list(minio_client.list_objects(BUCKET_HETZNER, prefix=f"images/{user.id}/", recursive=True))
         if latest:
             objects = sorted(objects, key=lambda o: o.last_modified, reverse=True)[:7]
@@ -939,14 +935,6 @@ def get_all_videos(request):
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
 
-        # Initialize MinIO client
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
-
         # Get generated media videos
         generated_videos = GeneratedMedia.objects.filter(user=user, file_type='video').order_by('-created_at')
         generated_video_list = []
@@ -994,14 +982,6 @@ def get_all_ugc_videos(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-
-        # Initialize MinIO client
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
 
         # Get generated media videos
         generated_videos = GeneratedUGCMedia.objects.filter(user=user, file_type='video').order_by('-created_at')
@@ -1103,29 +1083,56 @@ def delete_image_from_gallery(request, media_id):
         return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
 
     client = create_robust_minio_client()
-    
-    try:
-        related_media = GeneratedMedia.objects.filter(image_id=media_id)
 
-        for media in related_media:
-            try:
-                client.remove_object(BUCKET_HETZNER, media.file)
-            except S3Error as e:
-                return JsonResponse({"error": f"Error deleting file: {str(e)}"}, status=500)
-            media.delete()
+    try:
         media = GeneratedMedia.objects.get(id=media_id)
-        try:
-            client.remove_object(BUCKET_HETZNER, media.file)
-        except S3Error as e:
-            return JsonResponse({"error": f"Error deleting file: {str(e)}"}, status=500)
+
     except GeneratedMedia.DoesNotExist:
         return JsonResponse({"error": "Image not found"}, status=404)
 
     if media.file_type not in ['image', 'video']:
         return JsonResponse({"error": "Media is not an image or video"}, status=400)
 
+    # If this media is referenced by others via ForeignKey, unlink them
+    related_media = GeneratedMedia.objects.filter(image_id=media_id)
+
+    # Unlink related media, don't delete them
+    if related_media.exists():
+        related_media.update(image=None)
+
+    # Try removing file from MinIO
+    try:
+        client.remove_object(BUCKET_HETZNER, media.file)
+    except S3Error as e:
+        return JsonResponse({"error": f"Error deleting file from MinIO: {str(e)}"}, status=500)
+
+    # Delete the DB record
     media.delete()
-    return JsonResponse({"message": "Image/Video deleted successfully"}, status=200)
+
+    return JsonResponse({"message": "Image deleted successfully"}, status=200)
+
+@csrf_exempt
+@jwt_auth_required
+def delete_video(request, media_id):
+    media = None
+    if request.method != 'DELETE':
+        return JsonResponse({"error": "Only DELETE method allowed"}, status=405)
+    try:
+        if media_id:
+            try:
+                media = GeneratedMedia.objects.get(id=media_id)
+            except GeneratedMedia.DoesNotExist:
+                return JsonResponse({"error": "Media ID not found"}, status=404)
+        try:
+            minio_client.remove_object(BUCKET_HETZNER, media.file)
+        except S3Error as e:
+            return JsonResponse({"error": f"Error deleting file from MinIO: {str(e)}"}, status=500)
+
+        media.delete()
+        return JsonResponse({"message": "Video deleted successfully"}, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
 
 @csrf_exempt
 @jwt_auth_required
@@ -1147,7 +1154,7 @@ def get_user_videos(request):
         file_type='video',
         image_id=image_id
     ).order_by('-created_at')
-        
+
     video_list = [{
         "id": video.id,
         "url": video.video_url
@@ -1164,12 +1171,6 @@ def get_all_avatars(request):
     try:
         avatars = Avatars.objects.filter(user_id = None)
         avatar_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
         for avatar in avatars:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
@@ -1195,12 +1196,6 @@ def get_all_default_avatars(request):
     try:
         default_avatars = DefaultAvatars.objects.all().order_by('-created_at')
         avatar_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
         for avatar in default_avatars:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
@@ -1237,12 +1232,6 @@ def get_all_videos_combined(request):
             return JsonResponse({"error": "User not found"}, status=404)
 
         # Initialize MinIO client
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
 
         combined_videos = []
 
@@ -1300,7 +1289,7 @@ def get_all_videos_combined(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def get_all_avatars_by_id(request):
@@ -1321,12 +1310,6 @@ def get_all_avatars_by_id(request):
 
         avatars = Avatars.objects.filter(user=user)
         avatar_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
         for avatar in avatars:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
@@ -1341,7 +1324,7 @@ def get_all_avatars_by_id(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def get_all_ugc(request):
@@ -1366,12 +1349,7 @@ def get_all_ugc(request):
             image_id__isnull=False
         )
         avatar_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
+
         for avatar in avatars:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, avatar.file)
@@ -1386,7 +1364,7 @@ def get_all_ugc(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def upload_avatars(request):
@@ -1464,18 +1442,13 @@ def get_all_demos_by_id(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         if latest is True:
             demos = DemoVideos.objects.filter(user=user).order_by('-created_at')[:6]
         else:
             demos = DemoVideos.objects.filter(user=user).order_by('-created_at')
         demos_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
+
         for demo in demos:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, demo.file)
@@ -1490,7 +1463,7 @@ def get_all_demos_by_id(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def upload_demos(request):
@@ -1503,7 +1476,7 @@ def upload_demos(request):
     mime_type, _ = mimetypes.guess_type(file.name)
     if not mime_type or not mime_type.startswith('video'):
         return JsonResponse({"error": "Only video files are allowed"}, status=400)
-    
+
     if email:
         try:
             user = User.objects.get(email=email)
@@ -1568,18 +1541,13 @@ def get_all_uploaded_videos_by_id(request):
             user = User.objects.get(email=email)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found"}, status=404)
-        
+
         if latest is True:
             uploaded_videos = UploadedVideos.objects.filter(user=user).order_by('-created_at')[:6]
         else:
             uploaded_videos = UploadedVideos.objects.filter(user=user).order_by('-created_at')
         uploaded_videos_list = []
-        minio_client = Minio(
-            ENDPOINT_HETZNER,
-            access_key=ACCESS_KEY_HETZNER,
-            secret_key=SECRET_KEY_HETZNER,
-            secure=True
-        )
+
         for uploaded_video in uploaded_videos:
             try:
                 presigned_url = minio_client.presigned_get_object(BUCKET_HETZNER, uploaded_video.file)
@@ -1594,7 +1562,7 @@ def get_all_uploaded_videos_by_id(request):
 
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def upload_uploaded_videos(request):
@@ -1607,7 +1575,7 @@ def upload_uploaded_videos(request):
     mime_type, _ = mimetypes.guess_type(file.name)
     if not mime_type or not mime_type.startswith('video'):
         return JsonResponse({"error": "Only video files are allowed"}, status=400)
-    
+
     if email:
         try:
             user = User.objects.get(email=email)
@@ -1662,10 +1630,10 @@ def delete_uploaded_video(request, uploaded_video_id):
 
     data = json.loads(request.body)
     email = data.get('email')
-    
+
     if not email:
         return JsonResponse({"error": "Email not found"}, status=400)
-    
+
     try:
         user = User.objects.get(email=email)
     except User.DoesNotExist:
@@ -1683,7 +1651,7 @@ def delete_uploaded_video(request, uploaded_video_id):
         secret_key=SECRET_KEY_HETZNER,
         secure=True
     )
-    
+
     try:
         client.remove_object(BUCKET_HETZNER, uploaded_video.file)
     except S3Error as e:
@@ -1691,7 +1659,7 @@ def delete_uploaded_video(request, uploaded_video_id):
 
     # Delete database record
     uploaded_video.delete()
-    
+
     return JsonResponse({"message": "Uploaded video deleted successfully"}, status=200)
 
 
@@ -1703,7 +1671,7 @@ def upload_tiktok_sound(request):
 
     # Get the authenticated user from the request
     user = request.user
-    
+
     name = request.POST.get("name")
     audio_file = request.FILES.get("audio_file")
     image_file = request.FILES.get("image_file")
@@ -1809,20 +1777,20 @@ def get_tiktok_sounds(request):
     try:
         # Get user from JWT token
         user = request.user
-        
+
         # Get all sounds (global/default sounds available to all users)
         sounds = TikTokSound.objects.all().order_by('-created_at')
-        
+
         # Create MinIO client for presigned URLs
         client = create_robust_minio_client()
-        
+
         # Prepare response data
         sounds_data = []
         for sound in sounds:
             # Generate presigned URLs for audio and image files
             audio_url = client.presigned_get_object(BUCKET_HETZNER, sound.audio_file)
             image_url = client.presigned_get_object(BUCKET_HETZNER, sound.image)
-            
+
             sounds_data.append({
                 "id": sound.id,
                 "name": sound.name,
@@ -1833,13 +1801,13 @@ def get_tiktok_sounds(request):
                 "created_at": sound.created_at.isoformat(),
                 "updated_at": sound.updated_at.isoformat()
             })
-        
+
         return JsonResponse({
             "message": "TikTok sounds retrieved successfully",
             "sounds": sounds_data,
             "count": len(sounds_data)
         }, status=200)
-        
+
     except Exception as e:
         return JsonResponse({
             "error": f"Error retrieving TikTok sounds: {str(e)}"
@@ -1855,30 +1823,30 @@ def get_tiktok_sound_image(request, sound_id, filename):
         # This handles cases where the frontend uses wrong sound_id
         sounds = TikTokSound.objects.all()
         sound = None
-        
+
         for s in sounds:
             stored_filename = s.image.split('/')[-1]
             if stored_filename == filename:
                 sound = s
                 break
-        
+
         if not sound:
             return JsonResponse({"error": "Image not found"}, status=404)
-        
+
         # Debug logging
         print(f"Requested filename: {filename}")
         print(f"Found Sound ID: {sound.id}, Name: {sound.name}")
-        
+
         # Create MinIO client
         client = create_robust_minio_client()
-        
+
         # Generate presigned URL for the image
         presigned_url = client.presigned_get_object(BUCKET_HETZNER, sound.image)
-        
+
         # Redirect to the presigned URL
         from django.http import HttpResponseRedirect
         return HttpResponseRedirect(presigned_url)
-        
+
     except Exception as e:
         return JsonResponse({"error": f"Error serving image: {str(e)}"}, status=500)
 
@@ -1892,30 +1860,30 @@ def get_tiktok_sound_audio(request, sound_id, filename):
         # This handles cases where the frontend uses wrong sound_id
         sounds = TikTokSound.objects.all()
         sound = None
-        
+
         for s in sounds:
             stored_filename = s.audio_file.split('/')[-1]
             if stored_filename == filename:
                 sound = s
                 break
-        
+
         if not sound:
             return JsonResponse({"error": "Audio not found"}, status=404)
-        
+
         # Debug logging
         print(f"Requested audio filename: {filename}")
         print(f"Found Sound ID: {sound.id}, Name: {sound.name}")
-        
+
         # Create MinIO client
         client = create_robust_minio_client()
-        
+
         # Generate presigned URL for the audio file
         presigned_url = client.presigned_get_object(BUCKET_HETZNER, sound.audio_file)
-        
+
         # Redirect to the presigned URL
         from django.http import HttpResponseRedirect
         return HttpResponseRedirect(presigned_url)
-        
+
     except Exception as e:
         return JsonResponse({"error": f"Error serving audio: {str(e)}"}, status=500)
 
@@ -1957,7 +1925,7 @@ def upload_user_audio(request):
 
     # Create timestamped filename to avoid conflicts
     audio_timestamped_name = f"{datetime.now().strftime('%Y-%m-%d_%H%M%S.%f')}_{audio_file.name}"
-    
+
     # Store the complete path in the database (this is the key difference from TikTokSounds)
     audio_object_name = f"user_audio/{user.id}/{audio_timestamped_name}"
 
@@ -2021,19 +1989,19 @@ def get_user_audio_files(request):
     try:
         # Get user from JWT token
         user = request.user
-        
+
         # Get all audio files for the user
         audio_files = UserAudio.objects.filter(user=user).order_by('-created_at')
-        
+
         # Create MinIO client for presigned URLs
         client = create_robust_minio_client()
-        
+
         # Prepare response data
         audio_data = []
         for audio in audio_files:
             # Generate presigned URL for audio file
             audio_url = client.presigned_get_object(BUCKET_HETZNER, audio.audio_file)
-            
+
             audio_data.append({
                 "id": audio.id,
                 "name": audio.name,
@@ -2044,13 +2012,13 @@ def get_user_audio_files(request):
                 "created_at": audio.created_at.isoformat(),
                 "updated_at": audio.updated_at.isoformat()
             })
-        
+
         return JsonResponse({
             "message": "User audio files retrieved successfully",
             "audio_files": audio_data,
             "count": len(audio_data)
         }, status=200)
-        
+
     except Exception as e:
         return JsonResponse({
             "error": f"Error retrieving user audio files: {str(e)}"
@@ -2068,28 +2036,28 @@ def update_user_audio(request, audio_id):
     try:
         # Get user from JWT token
         user = request.user
-        
+
         # Get the audio file and verify ownership
         try:
             audio = UserAudio.objects.get(id=audio_id, user=user)
         except UserAudio.DoesNotExist:
             return JsonResponse({"error": "Audio file not found"}, status=404)
-        
+
         # Parse request data
         try:
             data = json.loads(request.body)
         except json.JSONDecodeError:
             return JsonResponse({"error": "Invalid JSON format"}, status=400)
-        
+
         # Get the new name
         new_name = data.get("name")
         if not new_name:
             return JsonResponse({"error": "Name is required"}, status=400)
-        
+
         # Update the audio file name
         audio.name = new_name
         audio.save()
-        
+
         return JsonResponse({
             "message": "Audio file updated successfully",
             "audio_id": audio.id,
@@ -2100,7 +2068,7 @@ def update_user_audio(request, audio_id):
             "created_at": audio.created_at.isoformat(),
             "updated_at": audio.updated_at.isoformat()
         }, status=200)
-        
+
     except Exception as e:
         return JsonResponse({
             "error": f"Error updating audio file: {str(e)}"
@@ -2118,19 +2086,19 @@ def delete_user_audio(request, audio_id):
     try:
         # Get user from JWT token
         user = request.user
-        
+
         # Get the audio file and verify ownership
         try:
             audio = UserAudio.objects.get(id=audio_id, user=user)
         except UserAudio.DoesNotExist:
             return JsonResponse({"error": "Audio file not found"}, status=404)
-        
+
         # Store the file path before deletion for cleanup
         audio_file_path = audio.audio_file
-        
+
         # Delete from database
         audio.delete()
-        
+
         # Clean up the file from MinIO storage
         try:
             client = create_robust_minio_client()
@@ -2138,12 +2106,12 @@ def delete_user_audio(request, audio_id):
         except Exception as e:
             # Log the error but don't fail the request since the database record is already deleted
             print(f"Warning: Failed to delete file from MinIO: {str(e)}")
-        
+
         return JsonResponse({
             "message": "Audio file deleted successfully",
             "deleted_audio_id": audio_id
         }, status=200)
-        
+
     except Exception as e:
         return JsonResponse({
             "error": f"Error deleting audio file: {str(e)}"
@@ -2159,30 +2127,30 @@ def get_user_audio_file(request, user_id, filename):
         # This handles cases where the frontend uses wrong user_id
         audio_files = UserAudio.objects.all()
         audio = None
-        
+
         for a in audio_files:
             stored_filename = a.audio_file.split('/')[-1]
             if stored_filename == filename:
                 audio = a
                 break
-        
+
         if not audio:
             return JsonResponse({"error": "Audio file not found"}, status=404)
-        
+
         # Debug logging
         print(f"Requested audio filename: {filename}")
         print(f"Found Audio ID: {audio.id}, Name: {audio.name}")
-        
+
         # Create MinIO client
         client = create_robust_minio_client()
-        
+
         # Generate presigned URL for the audio file
         presigned_url = client.presigned_get_object(BUCKET_HETZNER, audio.audio_file)
-        
+
         # Redirect to the presigned URL
         from django.http import HttpResponseRedirect
         return HttpResponseRedirect(presigned_url)
-        
+
     except Exception as e:
         return JsonResponse({"error": f"Error serving audio file: {str(e)}"}, status=500)
 
@@ -2226,7 +2194,7 @@ def check_video_status(request, task_id):
             })
         except GeneratedUGCMedia.DoesNotExist:
             return JsonResponse({"error": "Media not found"}, status=404)
-    
+
 @csrf_exempt
 @jwt_auth_required
 def check_campaign_video_status(request, task_id):
@@ -2323,6 +2291,7 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
 @shared_task(bind=True)
 def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, found_demo, alignment, sound_id=None, user_audio_id=None, *args, **kwargs):
     try:
+        print(f"🎵 UGC Video Task - Sound ID: {sound_id}, User Audio ID: {user_audio_id}")
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
         user = User.objects.get(id=user_id)
         media = GeneratedUGCMedia.objects.get(id=media_id)
@@ -2363,6 +2332,8 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
 
         # Add audio to the final video if specified
         audio_path = None
+        print(f"🎵 Audio Selection Logic - sound_id: {sound_id}, user_audio_id: {user_audio_id}")
+
         if sound_id:
             try:
                 # Get TikTok sound
@@ -2372,9 +2343,9 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
                 client = create_robust_minio_client()
                 client.fget_object(BUCKET_HETZNER, sound.audio_file, audio_temp_path)
                 audio_path = audio_temp_path
-                print(f"Using TikTok sound: {sound.name}")
+                print(f"✅ Using TikTok sound: {sound.name} (ID: {sound_id})")
             except Exception as e:
-                print(f"Error getting TikTok sound: {str(e)}")
+                print(f"❌ Error getting TikTok sound: {str(e)}")
         elif user_audio_id:
             try:
                 # Get user audio
@@ -2384,9 +2355,11 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
                 client = create_robust_minio_client()
                 client.fget_object(BUCKET_HETZNER, user_audio.audio_file, audio_temp_path)
                 audio_path = audio_temp_path
-                print(f"Using user audio: {user_audio.name}")
+                print(f"✅ Using user audio: {user_audio.name} (ID: {user_audio_id})")
             except Exception as e:
-                print(f"Error getting user audio: {str(e)}")
+                print(f"❌ Error getting user audio: {str(e)}")
+        else:
+            print("ℹ️ No audio specified - video will be created without audio")
 
         # Add audio to video if audio path is available
         if audio_path and os.path.exists(audio_path):
@@ -2440,7 +2413,7 @@ def process_ugc_video_task(self, media_id, user_id, hook, avatar_url, demo_url, 
 def create_ad_video(request):
     if request.method != 'POST':
         return JsonResponse({"error": "Only POST method allowed"}, status=405)
-    
+
     data = json.loads(request.body)
     email = data.get("email")
     hook = data.get("hook")
@@ -2464,13 +2437,9 @@ def create_ad_video(request):
             return JsonResponse({"error": "Videos limit exceeded, please upgrade subscription!"}, status=400)
     except User.DoesNotExist:
         return JsonResponse({"error": "User not found"}, status=404)
-    
+
     if not avatar_url and not demo_url:
         return JsonResponse({"error": "Provide at least demo video or avatar video"}, status=400)
-
-    # Check for existing pending tasks and handle stuck tasks
-    from django.utils import timezone
-    from datetime import timedelta
     
     # Define timeout for stuck tasks (30 minutes)
     timeout_threshold = timezone.now() - timedelta(minutes=30)
@@ -2616,14 +2585,18 @@ def create_UGC_ad_video(request):
     )
 
     try:
-        # Handle both old and new task signatures
-        task_args = [media.id, user.id, hook, avatar_url, demo_url, found_demo, alignment]
-        if sound_id is not None:
-            task_args.append(sound_id)
-        if user_audio_id is not None:
-            task_args.append(user_audio_id)
-            
-        task = process_ugc_video_task.delay(*task_args)
+        # Call task with proper keyword arguments to ensure correct parameter mapping
+        task = process_ugc_video_task.delay(
+            media.id, 
+            user.id, 
+            hook, 
+            avatar_url, 
+            demo_url, 
+            found_demo, 
+            alignment,
+            sound_id=sound_id,
+            user_audio_id=user_audio_id
+        )
         media.task_id = task.id
         media.save()
         
@@ -2940,7 +2913,8 @@ def get_all_campaigns(request):
             'created_at': campaign.created_at,
             'product_id': campaign.product_id,
             'user_id': campaign.user_id,
-            'selected_tiktok_account': None
+            'selected_tiktok_account': None,
+            'api_type':campaign.api_type
         }
         
         # Add selected TikTok account information
@@ -3004,7 +2978,7 @@ def create_campaign(request):
     demo_video_ids = data.get('demoVideoIds', [])
     uploaded_video_ids = data.get('uploadedVideoIds', [])
     default_avatar_ids = data.get('defaultAvatarIds', [])
-
+    api_type = data.get('api_type')
     if not email:
         return JsonResponse({"error": "Email not provided"}, status=400)
     
@@ -3137,7 +3111,8 @@ def create_campaign(request):
         description=data.get("description", ""),
         status="PENDING",
         selected_tiktok_account=selected_tiktok_account,
-        needs_fresh_video=True  # New campaigns need fresh video generation
+        needs_fresh_video=True,  # New campaigns need fresh video generation
+        api_type = api_type
     )
     
     # Add video arrays to the campaign
@@ -3165,6 +3140,7 @@ def create_campaign(request):
         )
         campaign.task_id = task.id
         campaign.save()
+        
     except Exception as e:
         # If task creation fails, delete the campaign and return error
         campaign.delete()
@@ -3291,6 +3267,9 @@ def update_campaign(request, campaign_id):
     if 'account' in data:
         campaign.account = data['account']
 
+    if 'api_type' in data:
+        campaign.api_type = data['api_type']
+
     if 'selected_tiktok_account_id' in data:
         selected_tiktok_account_id = data['selected_tiktok_account_id']
         if selected_tiktok_account_id:
@@ -3327,12 +3306,12 @@ def update_campaign(request, campaign_id):
             campaign.last_posted_at = None
             campaign.save()
 
-            for time_str in intervals:
-                try:
-                    hour, minute = map(int, time_str.split(":"))
-                    schedule_post(campaign.id, hour, minute)
-                except ValueError:
-                    return JsonResponse({"error": f"Invalid time format in '{time_str}'. Use HH:MM format."}, status=400)
+            # NOTE: Individual campaign scheduling is disabled to prevent double posting
+            # The bulk posting system (post_video_task) handles all campaign posting
+            # and includes proper video generation logic
+            # Clean up any existing individual tasks for this campaign to prevent conflicts
+            cleanup_campaign_tasks(campaign.id)
+            print(f"Campaign {campaign.id} scheduled for bulk posting at intervals: {intervals}")
         else:
             return JsonResponse({"error": "Invalid format for next_video_interval. Must be a list of time strings like ['13:00', '02:00']."}, status=400)
 
@@ -3781,7 +3760,7 @@ def post_video(request):
     video_id = data.get('video_id', None)
     video_url = data.get('video_url', None)
     selected_account_id = data.get('selected_account_id', None)
-    
+    api_type = data.get('api_type')
     if not email:
         if user_id:
             try:
@@ -3875,24 +3854,37 @@ def post_video(request):
 
     # TikTok publish init with automatic token refresh
     from .utils import make_tiktok_api_request_with_retry
-    
-    url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
-    payload = {
-        "post_info": {
-            "title": caption if caption else "#testing",
-            "privacy_level": "SELF_ONLY",
-            "disable_duet": False,
-            "disable_comment": True,
-            "disable_stitch": False,
-            "video_cover_timestamp_ms": 1000
-        },
-        "source_info": {
-            "source": "FILE_UPLOAD",
-            "video_size": video_size,
-            "chunk_size": chunk_size,
-            "total_chunk_count": total_chunk_count
+    if api_type:
+        print("api_type inside direct", api_type)
+        url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+        payload = {
+            "post_info": {
+                "title": caption if caption else "#testing",
+                "privacy_level": "SELF_ONLY",
+                "disable_duet": False,
+                "disable_comment": True,
+                "disable_stitch": False,
+                "video_cover_timestamp_ms": 1000
+            },
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": video_size,
+                "chunk_size": chunk_size,
+                "total_chunk_count": total_chunk_count
+            }
         }
-    }
+    else:
+        print("api_type inside draft", api_type)
+        url = "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/"
+        payload = {
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": video_size,
+                "chunk_size": chunk_size,
+                "total_chunk_count": total_chunk_count
+            }
+        }
+
 
     # Make TikTok API request with automatic token refresh
     success, init_response, error = make_tiktok_api_request_with_retry(
@@ -4078,6 +4070,7 @@ def post_ugc_video(request):
     caption = data.get('caption')
     ugc_video_id = data.get('ugc_video_id')
     selected_account_id = data.get('selected_account_id', None)
+    api_type = data.get('type')
     
     print(f"POST UGC Video - Parsed data:")
     print(f"  Email: {email}")
@@ -4246,25 +4239,39 @@ def post_ugc_video(request):
     video_size = os.path.getsize(local_video_path)
     chunk_size = video_size
     total_chunk_count = 1
-
-    # TikTok publish init with automatic token refresh
-    url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
-    payload = {
-        "post_info": {
-            "title": caption if caption else "#video",
-            "privacy_level": "SELF_ONLY",
-            "disable_duet": False,
-            "disable_comment": True,
-            "disable_stitch": False,
-            "video_cover_timestamp_ms": 1000
-        },
-        "source_info": {
-            "source": "FILE_UPLOAD",
-            "video_size": video_size,
-            "chunk_size": chunk_size,
-            "total_chunk_count": total_chunk_count
+  
+    if api_type:  # if it's True than direct post    
+        # TikTok publish init with automatic token refresh
+        url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+        payload = {
+            "post_info": {
+                "title": caption if caption else "#video",
+                "privacy_level": "SELF_ONLY",
+                "disable_duet": False,
+                "disable_comment": True,
+                "disable_stitch": False,
+                "video_cover_timestamp_ms": 1000
+            },
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": video_size,
+                "chunk_size": chunk_size,
+                "total_chunk_count": total_chunk_count
+            }
         }
-    }
+
+    else:
+        # TikTok publish init with automatic token refresh
+        print("api_type inside draft", api_type)
+        url = "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/"
+        payload = {
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": video_size,
+                "chunk_size": chunk_size,
+                "total_chunk_count": total_chunk_count
+            }
+        }
 
     # Make TikTok API request with automatic token refresh
     success, init_response, error = make_tiktok_api_request_with_retry(
@@ -4341,6 +4348,15 @@ def post_ugc_video(request):
                 }
                 shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
                 return JsonResponse(result, status=401)
+            elif upload_response.status_code == 403:
+                print("❌ TikTok API access forbidden during UGC video upload")
+                result = {
+                    "error": "Failed to upload UGC video to TikTok",
+                    "status_code": 403,
+                    "details": upload_response.text or upload_response.reason
+                }
+                shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+                return JsonResponse(result, status=403)
             else:
                 result = {
                     "error": "Failed to upload UGC video to TikTok",
@@ -4375,6 +4391,15 @@ def post_ugc_video(request):
             }
             shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
             return JsonResponse(result, status=401)
+        elif init_response.status_code == 403:
+            print("❌ TikTok API access forbidden during UGC video initialization")
+            result = {
+                "error": "Failed to publish UGC video.",
+                "status_code": 403,
+                "details": init_response.text
+            }
+            shutil.rmtree(os.path.join(settings.MEDIA_ROOT, str(user.id)), ignore_errors=True)
+            return JsonResponse(result, status=403)
         else:
             result = {
                 "error": "Failed to publish UGC video.",
@@ -4392,10 +4417,23 @@ def post_ugc_video(request):
     if success:
         return JsonResponse(result, status=200)
     else:
-        # Check if it's a rate limit error
-        if isinstance(result, dict) and result.get('rate_limited'):
-            return JsonResponse(result, status=429)
+        # Preserve the original TikTok API status code if available
+        if isinstance(result, dict) and 'status_code' in result:
+            tiktok_status_code = result['status_code']
+            # Map TikTok API status codes to appropriate HTTP status codes
+            if tiktok_status_code == 403:
+                return JsonResponse(result, status=403)
+            elif tiktok_status_code == 429:
+                return JsonResponse(result, status=429)
+            elif tiktok_status_code == 401:
+                return JsonResponse(result, status=401)
+            elif tiktok_status_code == 400:
+                return JsonResponse(result, status=400)
+            else:
+                # For other TikTok status codes, return them as-is
+                return JsonResponse(result, status=tiktok_status_code)
         else:
+            # Fallback to 500 if no status code is available
             return JsonResponse(result, status=500)
 
 
@@ -4519,6 +4557,134 @@ def update_selected_account(request):
         return JsonResponse({"error": str(e)}, status=500)
 
 
+
+@csrf_exempt
+@jwt_auth_required
+def disconnect_account(request):
+    """
+    Completely disconnect and remove a TikTok account from everywhere in the system.
+    
+    This API will:
+    1. Remove the account from UserTikTokAccounts
+    2. Clear any references to this account in User.selected_account
+    3. Clear any references to this account in Campaigns.selected_tiktok_account
+    4. Remove associated TikTokRateLimit records
+    5. Update any campaigns that were using this account to use user's default account
+    6. Clean up any related data
+    
+    Payload:
+    - email: User's email address
+    - account_id: TikTok account ID to disconnect
+    """
+    if request.method != 'POST':
+        return JsonResponse({"error": "Only POST method allowed"}, status=405)
+    
+    try:
+        data = json.loads(request.body)
+        email = data.get('email')
+        account_id = data.get('account_id')
+        
+        if not email or not account_id:
+            return JsonResponse({"error": "Email and account_id are required"}, status=400)
+        
+        # Get the user
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return JsonResponse({"error": "User not found"}, status=404)
+        
+        # Get the TikTok account
+        try:
+            tiktok_account = UserTikTokAccounts.objects.get(id=account_id, user=user)
+        except UserTikTokAccounts.DoesNotExist:
+            return JsonResponse({"error": "TikTok account not found or doesn't belong to this user"}, status=404)
+        
+        # Store account info for logging
+        account_username = tiktok_account.username or "Unknown"
+        account_info = f"{account_username} (ID: {account_id})"
+        
+        print(f"🔄 Starting account disconnection for {account_info} (User: {email})")
+        
+        # Start comprehensive cleanup
+        cleanup_results = {
+            'account_id': account_id,
+            'account_username': account_username,
+            'user_email': email,
+            'cleanup_steps': []
+        }
+        
+        # Step 1: Update User's selected_account if it's the account being disconnected
+        if user.selected_account and user.selected_account.id == account_id:
+            user.selected_account = None
+            user.save()
+            cleanup_results['cleanup_steps'].append("Cleared user's default selected account")
+            print(f"✅ Cleared user's default selected account")
+        
+        # Step 2: Update Campaigns that use this account
+        campaigns_using_account = Campaigns.objects.filter(selected_tiktok_account=tiktok_account)
+        campaigns_count = campaigns_using_account.count()
+        
+        if campaigns_count > 0:
+            # Update campaigns to use user's default account (if available) or None
+            default_account = UserTikTokAccounts.objects.filter(user=user).exclude(id=account_id).first()
+            
+            for campaign in campaigns_using_account:
+                campaign.selected_tiktok_account = default_account
+                campaign.save()
+            
+            cleanup_results['cleanup_steps'].append(f"Updated {campaigns_count} campaigns to use different account")
+            print(f"✅ Updated {campaigns_count} campaigns to use different account")
+        
+        # Step 3: Remove TikTokRateLimit records for this account
+        from .models import TikTokRateLimit
+        rate_limit_records = TikTokRateLimit.objects.filter(account=tiktok_account)
+        rate_limit_count = rate_limit_records.count()
+        
+        if rate_limit_count > 0:
+            rate_limit_records.delete()
+            cleanup_results['cleanup_steps'].append(f"Removed {rate_limit_count} rate limit records")
+            print(f"✅ Removed {rate_limit_count} rate limit records")
+        
+        # Step 4: Clean up any periodic tasks that might reference this account
+        from django_celery_beat.models import PeriodicTask
+        from .scheduler import cleanup_campaign_tasks
+        
+        # This is a safety measure - clean up any individual campaign tasks
+        # (though they should already be disabled)
+        try:
+            cleanup_campaign_tasks(account_id)  # This will clean up any tasks with this account
+            cleanup_results['cleanup_steps'].append("Cleaned up any related periodic tasks")
+            print(f"✅ Cleaned up any related periodic tasks")
+        except Exception as e:
+            print(f"⚠️ Warning: Could not clean up periodic tasks: {str(e)}")
+            cleanup_results['cleanup_steps'].append(f"Periodic task cleanup warning: {str(e)}")
+        
+        # Step 5: Finally, delete the TikTok account itself
+        tiktok_account.delete()
+        cleanup_results['cleanup_steps'].append("Deleted TikTok account record")
+        print(f"✅ Deleted TikTok account record")
+        
+        # Step 6: Verify cleanup
+        remaining_accounts = UserTikTokAccounts.objects.filter(user=user).count()
+        cleanup_results['remaining_accounts'] = remaining_accounts
+        
+        print(f"🎯 Account disconnection completed for {account_info}")
+        print(f"📊 User now has {remaining_accounts} remaining TikTok accounts")
+        
+        return JsonResponse({
+            "message": f"TikTok account '{account_username}' has been completely disconnected",
+            "account_id": account_id,
+            "remaining_accounts": remaining_accounts
+        }, status=200)
+        
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+    except Exception as e:
+        print(f"❌ Error disconnecting account: {str(e)}")
+        return JsonResponse({
+            "error": "Failed to disconnect account",
+            "details": str(e)
+        }, status=500)
 
 @csrf_exempt
 @jwt_auth_required
@@ -5508,3 +5674,134 @@ def refresh_tiktok_token(request):
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     except Exception as e:
         return JsonResponse({"error": f"Unexpected error: {str(e)}"}, status=500)
+
+@csrf_exempt
+def send_magic_link(request):
+    data = json.loads(request.body)
+    email = data.get("email")
+
+    if not email:
+        return JsonResponse({"error": "Email is required"}, status=400)
+
+    payload = {"email": email, "iat": 0}
+    token = jwt.encode(payload, settings.SECRET_KEY, algorithm="HS256")
+
+    encrypted_token = deterministic_encrypt(token)
+
+    magic_link = f"{FRONTEND_URL}magic-login?token={encrypted_token}&email={email}"
+
+    # Send email
+    message = f"""
+    <h3>Login to Your Account</h3>
+    <p>Click below link to log in securely:</p>
+    <a href="{magic_link}">{magic_link}</a>
+    """
+    msg = MIMEText(message, "html")
+    msg["Subject"] = "Your Magic Login Link"
+    msg["From"] = MAIL
+    msg["To"] = email
+
+    try:
+        with smtplib.SMTP("smtp.gmail.com", MAIL_PORT) as server:
+            server.starttls()
+            server.login(MAIL, MAIL_PASSWORD)
+            server.send_message(msg)
+
+        return JsonResponse({"message": "Magic link sent successfully!"})
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+@csrf_exempt
+def verify_magic_link_token(request):
+    if request.method != "POST":
+        return JsonResponse({"error": "Only POST allowed"}, status=405)
+
+    try:
+        data = json.loads(request.body)
+        email = data.get("email")
+        enc_token = data.get("token")
+
+        if not email or not enc_token:
+            return JsonResponse({"error": "Email and token are required"}, status=400)
+
+        try:
+            token = deterministic_decrypt(enc_token)
+            decoded = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
+        except ValueError:
+            return JsonResponse({"error": "Invalid or tampered token"}, status=400)
+        except (ExpiredSignatureError, InvalidTokenError):
+            return JsonResponse({"error": "Invalid JWT"}, status=400)
+
+        if decoded.get("email") != email:
+            return JsonResponse({"error": "Token/email mismatch"}, status=400)
+
+        # Extract user name from email
+        first_name, last_name = extract_name_from_email(email)
+
+        user, created = User.objects.get_or_create(
+            email=email,
+            defaults={"first_name": first_name, "last_name": last_name},
+        )
+
+        # Issue normal app tokens (1-hour expiry)
+        refresh = RefreshToken.for_user(user)
+        payload = {
+            "user_id": user.id,
+            "email": user.email,
+            "exp": datetime.utcnow() + timedelta(days=1),
+            "iat": datetime.utcnow(),
+        }
+        access_token = jwt.encode(payload, settings.SECRET_KEY, algorithm="HS256")
+        user.token = access_token
+        user.save()
+
+        return JsonResponse({
+            "success": True,
+            "message": "User authenticated via magic link",
+            "email": user.email,
+            "token": access_token,
+            "refresh": str(refresh),
+        }, status=200)
+
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+    
+def extract_name_from_email(email):
+    local_part = email.split('@')[0]
+
+    cleaned = re.sub(r'[._-]+', ' ', local_part)
+
+    cleaned = re.sub(r'\d+', '', cleaned)
+
+    parts = cleaned.strip().split()
+
+    parts = [p.capitalize() for p in parts if p]
+
+    first_name = parts[0] if parts else ''
+    last_name = parts[1] if len(parts) > 1 else ''
+
+    return first_name, last_name
+
+def deterministic_encrypt(token: str) -> str:
+    """Generate a deterministic HMAC signature for the token."""
+    signature = hmac.new(
+        settings.SECRET_KEY.encode(),
+        token.encode(),
+        hashlib.sha256
+    ).hexdigest()
+    combined = f"{token}:{signature}"
+    return base64.urlsafe_b64encode(combined.encode()).decode()
+
+def deterministic_decrypt(encoded: str) -> str:
+    """Decode and verify deterministic HMAC token"""
+    decoded = base64.urlsafe_b64decode(encoded.encode()).decode()
+    token, signature = decoded.split(":")
+    valid_sig = hmac.new(
+        settings.SECRET_KEY.encode(),
+        token.encode(),
+        hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(valid_sig, signature):
+        raise ValueError("Invalid token signature")
+    return token

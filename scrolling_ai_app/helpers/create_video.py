@@ -132,7 +132,7 @@ def download_video(url, output_path):
             f.write(chunk)
     print(f"Downloaded to: {output_path}")
 
-def encode_video(input_path, output_path, aspect_ratio="16:9"):
+def encode_video(input_path, output_path, aspect_ratio="9:16"):
     """
     Encode video with specified aspect ratio.
     
@@ -157,9 +157,9 @@ def encode_video(input_path, output_path, aspect_ratio="16:9"):
     
     # Set scale filter based on aspect ratio
     if aspect_ratio == "9:16":
-        scale_filter = "scale=720:1280"  # Portrait for mobile/TikTok
+        scale_filter = "scale= 576:1024"  # Portrait for mobile/TikTok
     else:
-        scale_filter = "scale=1280:720"  # Default landscape for backward compatibility
+        scale_filter = "scale= 1024:576"  # Default landscape for backward compatibility
     
     try:
         result = subprocess.run([

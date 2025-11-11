@@ -587,7 +587,8 @@ def post_campaign_video_task(self, campaign_id, queue=None):
             'user_id': campaign.user_id,
             'video_url': campaign.file,
             'caption': campaign.description,
-            'selected_account_id': account.id
+            'selected_account_id': account.id,
+            'api_type': campaign.api_type
         }
         
         # Post to TikTok
@@ -602,10 +603,17 @@ def post_campaign_video_task(self, campaign_id, queue=None):
         else:
             raise Exception(f"TikTok API error: {response.status_code} - {response.text}")
             
+    except Campaigns.DoesNotExist:
+        logger.error(f"❌ Campaign {campaign_id} not found - skipping task (campaign may have been deleted)")
+        return {'error': 'Campaign not found', 'campaign_id': campaign_id}
     except Exception as e:
         logger.error(f"❌ Error posting video for campaign {campaign_id}: {str(e)}")
-        campaign.status = "POST_FAILED"
-        campaign.save()
+        try:
+            campaign = Campaigns.objects.get(id=campaign_id)
+            campaign.status = "POST_FAILED"
+            campaign.save()
+        except Campaigns.DoesNotExist:
+            logger.warning(f"⚠️ Campaign {campaign_id} not found when trying to update status")
         return {'error': str(e), 'campaign_id': campaign_id}
 
 @shared_task(bind=True, queue='tiktok_posting')

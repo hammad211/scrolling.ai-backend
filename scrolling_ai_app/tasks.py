@@ -95,7 +95,14 @@ def upload_to_minio_with_retry(client, bucket_name, object_name, file_path, cont
 
 @shared_task(queue='tiktok_posting')
 def post_video(campaign_id):
-    print(f"Posting video for campaign {campaign_id}")
+    """
+    Individual campaign posting task - DEPRECATED
+    This task is disabled to prevent double posting conflicts with the bulk posting system.
+    The bulk posting system (post_video_task) handles all campaign posting with proper video generation.
+    """
+    print(f"⚠️ Individual post_video task called for campaign {campaign_id} - This is deprecated and will be skipped to prevent double posting")
+    print(f"Campaign {campaign_id} posting is handled by the bulk posting system (post_video_task)")
+    return  # Skip execution to prevent conflicts
     
     # Get the campaign to access its selected TikTok account
     try:
@@ -150,7 +157,8 @@ def post_video(campaign_id):
             'video_url': video_url,
             'next_video_interval': campaign.next_video_interval,
             'caption': campaign.description,
-            'selected_account_id': selected_account_id
+            'selected_account_id': selected_account_id,
+            'api_type': campaign.api_type
         }
         
         url = f"{settings.SERVER_URL}/api/post-video/"
@@ -181,6 +189,10 @@ def post_video(campaign_id):
             # Don't retry - authentication errors need user intervention
             return
         
+    except Campaigns.DoesNotExist:
+        print(f"❌ Campaign {campaign_id} not found - skipping task (campaign may have been deleted)")
+        # Don't retry - campaign doesn't exist
+        return
     except Exception as e:
         print(f"Error posting video for campaign {campaign_id}: {str(e)}")
 
@@ -742,8 +754,8 @@ def post_video_task(queue=None):
         video_url = campaign.file  # Default to existing file
         new_video_generated = False
         
-        # If campaign has video arrays, generate new video from random selection
-        # Also generate new video if the campaign needs fresh video (e.g., after schedule change)
+        # PRIORITY: Check if we need to generate a new video FIRST before posting
+        # This prevents posting the old video and then generating a new one
         if (ugc_videos_list or demo_videos_list) and campaign.needs_fresh_video:
             try:
                 print(f"Generating new video for campaign {campaign.id} from arrays...")
@@ -865,7 +877,9 @@ def post_video_task(queue=None):
             'video_url': final_video_url,
             'next_video_interval': campaign.next_video_interval,
             'caption': campaign.description,
-            'selected_account_id': selected_account_id
+            'selected_account_id': selected_account_id,
+            'api_type': campaign.api_type
+
         }
         try:
             print(f"Sending POST for campaign {campaign.id} at {current_time}")

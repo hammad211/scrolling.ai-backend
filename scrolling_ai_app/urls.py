@@ -23,6 +23,7 @@ urlpatterns = [
     path('api/get-video-from-id/', views.get_video_from_id, name='get-video-from-id'),
     path('api/upload-files/', views.upload_files, name='upload files'),
     path("api/gallery/delete/<int:media_id>/", views.delete_image_from_gallery, name="delete_image_from_gallery"),
+    path('api/delete_video/<int:media_id>/', views.delete_video, name='delete-video'),
     path("api/get-videos-by-image/", views.get_user_videos, name="get_video_by_image"),
     path('api/get-all-avatars/', views.get_all_avatars, name='get-all-avatars'),
     path('api/get-all-default-avatars/', views.get_all_default_avatars, name='get-all-default-avatars'),
@@ -80,5 +81,9 @@ urlpatterns = [
     path('api/add-account/', views.add_accounts, name='add_accounts'),
     path('api/get-all-accounts/', views.get_all_accounts, name='get_all_accounts'),
     path('api/update-selected-account/', views.update_selected_account, name='update_selected_account'),
+    path('api/disconnect-account/', views.disconnect_account, name='disconnect_account'),
     path('api/refresh-tiktok-token/', views.refresh_tiktok_token, name='refresh_tiktok_token'),
+    path('api/send-magic-link/', views.send_magic_link, name='send_magic_link'),
+    path('api/verify-magic-link/', views.verify_magic_link_token, name='verify_magic_link_token'),
+
 ]+ static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
