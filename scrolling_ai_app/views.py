@@ -2242,6 +2242,7 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
             print("Alignment:", alignment)
             add_multiline_text_to_video(avatar_video_raw, avatar_video_with_text, hook, alignment)
         else:
+            print("Else condition called...")
             shutil.rmtree(user_dir)
             media.status = "FAILED"
             media.save()
@@ -3096,7 +3097,11 @@ def create_campaign(request):
     current_time_karachi = timezone.now().astimezone(karachi_tz)
     
     # Add 2 minutes to current time
-    next_post_time = current_time_karachi + timedelta(minutes=2)
+    next_post_time = current_time_karachi + timedelta(minutes=60)
+
+    # Dynamically calculate the video generation time: 2 minutes before the next_post_time
+    video_generation_time = next_post_time - timedelta(minutes=2)
+
     next_interval = [next_post_time.strftime("%H:%M")]
     
     campaign = Campaigns.objects.create(
@@ -3132,12 +3137,21 @@ def create_campaign(request):
     
     try:
         from .tasks import process_campaign_video_task
-        task = process_campaign_video_task.delay(
-            campaign.id, 
-            task_video_id, 
-            task_demo_id,
-            task_uploaded_video_id
+        # task = process_campaign_video_task.delay(
+        #     campaign.id, 
+        #     task_video_id, 
+        #     task_demo_id,
+        #     task_uploaded_video_id
+        # )
+
+
+        # Adjust task to be scheduled based on the video generation time
+        task = process_campaign_video_task.apply_async(
+            args=[campaign.id, task_video_id, task_demo_id, task_uploaded_video_id],
+            countdown=int((video_generation_time - timezone.now()).total_seconds())  # Delay for 2 minutes before the next post time
         )
+
+        print(task,"task")
         campaign.task_id = task.id
         campaign.save()
         
