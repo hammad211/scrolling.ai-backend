@@ -3097,7 +3097,7 @@ def create_campaign(request):
     current_time_karachi = timezone.now().astimezone(karachi_tz)
     
     # Add 2 minutes to current time
-    next_post_time = current_time_karachi + timedelta(minutes=5)
+    next_post_time = current_time_karachi + timedelta(minutes=60)
 
     # Dynamically calculate the video generation time: 2 minutes before the next_post_time
     video_generation_time = next_post_time - timedelta(minutes=2)
@@ -3144,11 +3144,11 @@ def create_campaign(request):
         #     task_uploaded_video_id
         # )
 
-
+        video_generation_time_utc = video_generation_time.astimezone(pytz.UTC)
         # Adjust task to be scheduled based on the video generation time
         task = process_campaign_video_task.apply_async(
             args=[campaign.id, task_video_id, task_demo_id, task_uploaded_video_id],
-            countdown=int((video_generation_time - timezone.now()).total_seconds())  # Delay for 2 minutes before the next post time
+            eta=video_generation_time_utc  # Delay for 2 minutes before the next post time
         )
 
         print(task,"task")
