@@ -3097,7 +3097,7 @@ def create_campaign(request):
     current_time_karachi = timezone.now().astimezone(karachi_tz)
     
     # Add 2 minutes to current time
-    next_post_time = current_time_karachi + timedelta(minutes=60)
+    next_post_time = current_time_karachi + timedelta(minutes=5)
 
     # Dynamically calculate the video generation time: 2 minutes before the next_post_time
     video_generation_time = next_post_time - timedelta(minutes=2)
