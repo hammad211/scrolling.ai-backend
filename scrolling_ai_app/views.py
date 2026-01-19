@@ -2242,7 +2242,6 @@ def process_ad_video_task(self, media_id, user_id, hook, avatar_url, demo_url, f
             print("Alignment:", alignment)
             add_multiline_text_to_video(avatar_video_raw, avatar_video_with_text, hook, alignment)
         else:
-            print("Else condition called...")
             shutil.rmtree(user_dir)
             media.status = "FAILED"
             media.save()
@@ -3034,35 +3033,35 @@ def create_campaign(request):
         if len(default_avatars) != len(default_avatar_ids):
             return JsonResponse({"error": "Some default avatars not found"}, status=404)
 
-    # Check for existing pending tasks and handle stuck tasks
+    # Check for existing pending/processing tasks and handle stuck tasks
     from django.utils import timezone
     from datetime import timedelta
     
-    # Define timeout for stuck tasks (30 minutes)
-    timeout_threshold = timezone.now() - timedelta(minutes=30)
+    # Define timeout for stuck tasks (70 minutes)
+    timeout_threshold = timezone.now() - timedelta(minutes=70)
     
-    # Check for stuck tasks (PENDING for more than 30 minutes) and mark them as failed
+    # Check for stuck tasks (PENDING or PROCESSING for more than 70 minutes) and mark them as failed
     stuck_tasks = Campaigns.objects.filter(
         user=user, 
-        status="PENDING",
+        status__in=["PENDING", "PROCESSING"],
         created_at__lt=timeout_threshold
     )
     
     for stuck_task in stuck_tasks:
         stuck_task.status = "FAILED"
         stuck_task.save()
-        print(f"Marked stuck campaign task {stuck_task.id} as FAILED for user {user.id}")
     
-    # Now check for truly active pending tasks (created within the last 30 minutes)
-    existing_pending_task = Campaigns.objects.filter(
+    # Now check for truly active processing tasks (created within the last 70 minutes)
+    # Note: SCHEDULED status doesn't block new campaigns since video isn't being generated yet
+    existing_processing_task = Campaigns.objects.filter(
         user=user, 
-        status="PENDING",
+        status__in=["PENDING", "PROCESSING"],
         created_at__gte=timeout_threshold
     ).first()
     
-    if existing_pending_task:
+    if existing_processing_task:
         # Calculate how long the task has been running
-        task_age = timezone.now() - existing_pending_task.created_at
+        task_age = timezone.now() - existing_processing_task.created_at
         minutes_running = int(task_age.total_seconds() / 60)
         
         return JsonResponse({
@@ -3098,10 +3097,7 @@ def create_campaign(request):
     
     # Add 2 minutes to current time
     next_post_time = current_time_karachi + timedelta(minutes=60)
-
-    # Dynamically calculate the video generation time: 2 minutes before the next_post_time
     video_generation_time = next_post_time - timedelta(minutes=2)
-
     next_interval = [next_post_time.strftime("%H:%M")]
     
     campaign = Campaigns.objects.create(
@@ -3114,7 +3110,7 @@ def create_campaign(request):
         next_video_interval = next_interval,
         name=data.get("name", "Untitled Campaign"),
         description=data.get("description", ""),
-        status="PENDING",
+        status="RUNNING",
         selected_tiktok_account=selected_tiktok_account,
         needs_fresh_video=True,  # New campaigns need fresh video generation
         api_type = api_type
@@ -3137,21 +3133,16 @@ def create_campaign(request):
     
     try:
         from .tasks import process_campaign_video_task
-        # task = process_campaign_video_task.delay(
-        #     campaign.id, 
-        #     task_video_id, 
-        #     task_demo_id,
-        #     task_uploaded_video_id
-        # )
-
+        
+        # Schedule video generation to run 2 minutes BEFORE the first post time
+        # This allows users to make changes to the campaign before the first video is generated
+        # Convert to UTC for Celery compatibility
         video_generation_time_utc = video_generation_time.astimezone(pytz.UTC)
-        # Adjust task to be scheduled based on the video generation time
+        
         task = process_campaign_video_task.apply_async(
             args=[campaign.id, task_video_id, task_demo_id, task_uploaded_video_id],
-            eta=video_generation_time_utc  # Delay for 2 minutes before the next post time
+            eta=video_generation_time_utc
         )
-
-        print(task,"task")
         campaign.task_id = task.id
         campaign.save()
         
@@ -3506,8 +3497,9 @@ def get_campaign_by_id(request, campaign_id):
                 secret_key=SECRET_KEY_HETZNER,
                 secure=True
             )
-            presigned_url = client.presigned_get_object(BUCKET_HETZNER, campaign.file)
-        campaign_data['url']= presigned_url
+            if campaign.file:
+                presigned_url = client.presigned_get_object(BUCKET_HETZNER, campaign.file)
+                campaign_data['url']= presigned_url
         return JsonResponse(campaign_data, safe=False, status=200)
         
     except Campaigns.DoesNotExist:
